@@ -219,3 +219,74 @@ if (type == ActionAlertType.error) {
   - `test/features/shared/notifications/push_preference_cubit_device_api_test.dart`
 - **Verification:** Verified with `flutter test` and `powershell -File .\tool\verify.ps1 -Fast` (`VERIFY OK`).
 - **Related lessons:** None
+
+
+---
+
+## [STATE-004] Isolate role/tenant state across same-mode role switches with a monotonic role revision key, HTTP cache clear, and singleton BLoC reset
+
+- **Scope:** Shared (`benaaamen-m`)
+- **Categories:** Architecture/state, Multitenancy, Dashboards, Navigation, API/data
+- **Lifecycle:** tenant-switch, initial-load, cache-invalidation, refresh-reload
+- **Technical areas / data flow:** `UserModeNotifier`, `LayoutPage` (`IndexedStack`), `NetworkingService.clearCache()`, singleton BLoCs (`ProviderHomeBloc`), shared profile/notification notifiers
+- **Applies when:** Flutter 3.x / Dart 3.x multi-role or multi-specialization apps where a user can switch between roles of the same `UserMode` (e.g. Provider Specialization A → Provider Specialization B) or across distinct roles (Client ↔ Provider ↔ Equipment Owner)
+- **Symptom:** After switching roles (especially between two roles sharing the same `UserMode`), home/tab APIs do not re-run, and stale dashboard/profile/HTTP-cached data from the previous role remains visible on the new role.
+- **Reproduction:**
+  1. Log in as Provider Specialization A and view Home/Portfolio/Subscriptions tabs.
+  2. Switch role via `PATCH /api/v1/client/me/role` to Provider Specialization B (`UserMode.serviceProvider` → `UserMode.serviceProvider`).
+  3. `UserModeNotifier.setMode` skips `notifyListeners()` because `_mode == mode`; `LayoutPage`'s `IndexedStack` reuses the existing tab widgets and BLoCs; Dio's cache returns stale GET responses.
+- **Root cause:**
+  1. `UserModeNotifier.setMode` guarded on `if (_mode != mode)`, ignoring same-mode role switches.
+  2. `LayoutPage` did not key its `IndexedStack`/`FadeIndexedStack` by a role-switch revision, so Flutter preserved old widget/BLoC subtrees.
+  3. `ProfileRemoteDataSourceImpl.switchRole` did not clear HTTP caches (`_networkingService.clearCache()`), and shared singletons (`ProviderHomeBloc`, `ClientProfileNotifier`, `NotificationsCountNotifier`) retained previous-role data.
+- **Rule:**
+  1. Clear HTTP caches (`await _networkingService.clearCache()`) immediately after a successful role switch API call.
+  2. Track a monotonic `roleRevision` counter on `UserModeNotifier` via `switchRole(mode)` that increments and notifies listeners even when `_mode == mode`.
+  3. Reset shared in-memory state (`ClientProfileNotifier.clear()`, `NotificationsCountNotifier.updateUnreadCount(0)`, and `ResetProviderHomeDataEvent` on singleton `ProviderHomeBloc`) before switching.
+  4. Key `LayoutPage`'s `IndexedStack` / `FadeIndexedStack` with `ValueKey('role_${mode.stringValue}_$rev')` and reset lazy tab flags (`_loadedTabs = {0}`) whenever `roleRevision` changes so all tab trees remount fresh.
+- **Bad pattern:**
+
+```dart
+// Silently drops same-mode switches (Provider A -> Provider B)
+void setMode(UserMode mode) {
+  if (_mode != mode) {
+    _mode = mode;
+    notifyListeners();
+  }
+}
+
+// Reuses old tab widgets and BLoCs across role switches
+IndexedStack(
+  index: safeIndex,
+  children: const [ProviderHomePage(), PortfolioPage(), ...],
+)
+```
+
+- **Good pattern:**
+
+```dart
+// Always increments roleRevision and notifies on explicit role switch
+void switchRole(UserMode mode) {
+  _mode = mode;
+  _roleRevision++;
+  GetStorage().write(_userModeKey, mode.stringValue);
+  notifyListeners();
+}
+
+// Forces complete tab subtree remount and fresh home API calls on every switch
+IndexedStack(
+  key: ValueKey('role_${mode.stringValue}_$rev'),
+  index: safeIndex,
+  children: const [ProviderHomePage(), PortfolioPage(), ...],
+)
+```
+
+- **Why this solution is preferred:** Guarantees complete state isolation between roles (including same-mode specialization switches) without forcing singleton BLoCs to be torn down from DI, while preventing stale HTTP disk/memory cache bleed.
+- **Exceptions / caveats:** Routine `setMode` calls during passive startup sync may still guard on `_mode != mode` to avoid unnecessary remounts when the mode hasn't changed; explicit role switches must always use `switchRole`.
+- **Regression scenario:**
+  - **Given** a provider currently viewing Provider Specialization A with loaded `ProviderHomeBloc` data
+  - **When** the user switches to Provider Specialization B (`UserMode.serviceProvider` -> `UserMode.serviceProvider`)
+  - **Then** HTTP cache is cleared, `ProviderHomeBloc` resets via `ResetProviderHomeDataEvent`, `UserModeNotifier.roleRevision` increments and notifies listeners, and `LayoutPage` remounts tab subtrees so all home APIs run fresh
+- **Automated test:** `test/features/provider/home/presentation/bloc/home_bloc_test.dart` (`flutter test test/features/provider/home/presentation/bloc/home_bloc_test.dart`)
+- **Verification:** Verified via `.\tool\verify.ps1 -Fast` (`VERIFY OK`) and `flutter test test/features/provider/home/presentation/bloc/home_bloc_test.dart test/features/client/profile/presentation/pages/switch_role_page_test.dart test/features/shared/auth/` (`00:09 +42: All tests passed!`).
+- **Related lessons:** `[NET-001]`, `[STATE-002]`
