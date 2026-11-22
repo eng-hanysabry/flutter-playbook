@@ -127,3 +127,64 @@ class TransactionEntity {
 - **Automated test:** `packages/services/panda_pay/test/data/order_transaction_regression_test.dart` (`flutter test packages/services/panda_pay/test/data/order_transaction_regression_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — `00:00 +3: All tests passed!`
 - **Related lessons:** None
+
+
+---
+
+## [NET-002] Avoid covariant `List<Model>` leaks across repository boundaries and `firstWhere(..., orElse: ...)` on entity lists
+
+- **Scope:** Shared (`benaaamen-m`)
+- **Categories:** API/data, Architecture/state, Forms, Shared components
+- **Lifecycle:** Initial-load, User interaction, DTO/entity mapping
+- **Technical areas / data flow:** Repository implementations, remote data sources, Dart covariant `List<T>`, `Iterable.firstWhere(..., orElse: ...)`
+- **Applies when:** Dart 3.x / Flutter 3.x Clean Architecture where `Model extends Entity` and a data source returns `List<Model>` that is forwarded as `List<Entity>` to domain/presentation layers
+- **Symptom:** Calling `items.firstWhere(predicate, orElse: () => fallbackEntity)` throws a runtime gesture/UI `TypeError`: `type '() => SomeEntity' is not a subtype of type '(() => SomeModel)?' of 'orElse'`.
+- **Reproduction:**
+  1. Return `List<EquipmentCategoryModel>` directly from a repository method declared as `Future<List<EquipmentCategoryEntity>>`.
+  2. In a UI widget typed with `List<EquipmentCategoryEntity> categories`, invoke `categories.firstWhere((c) => c.id == selectedId, orElse: () => categories.first)`.
+  3. Trigger the tap/confirm callback; Dart's runtime covariant parameter check rejects the `() => EquipmentCategoryEntity` closure against `(() => EquipmentCategoryModel)?`.
+- **Root cause:** In Dart, `List<T>` is covariant in `T`, so a runtime `List<Model>` can be assigned to a variable statically typed as `List<Entity>`. However, `Iterable<T>.firstWhere`'s `orElse` parameter has runtime type `T Function()?` (`Model Function()?`). A closure written against the static supertype (`() => categories.first`, runtime type `() => Entity`) fails the runtime subtype check even when the element is found and `orElse` is never executed.
+- **Rule:**
+  1. At repository/data-source boundaries, materialize domain lists with the exact entity type (`List<Entity>.from(models)` or `.map<Entity>(Model.fromJson).toList()`) so a runtime `List<Model>` never leaks into domain/presentation layers.
+  2. In presentation/domain code, prefer `items.where(predicate).firstOrNull ?? fallback` instead of `items.firstWhere(predicate, orElse: () => fallback)` to stay immune to covariant list subtypes.
+- **Bad pattern:**
+
+```dart
+// Repository leaks runtime List<EquipmentCategoryModel> as List<EquipmentCategoryEntity>
+@override
+Future<List<EquipmentCategoryEntity>> getEquipmentCategories() async {
+  return await remoteDataSource.getEquipmentCategories();
+}
+
+// UI throws runtime TypeError on covariant List<EquipmentCategoryModel>
+final match = categories.firstWhere(
+  (c) => c.id == selected.first,
+  orElse: () => categories.first,
+);
+```
+
+- **Good pattern:**
+
+```dart
+// Repository returns a true runtime List<EquipmentCategoryEntity>
+@override
+Future<List<EquipmentCategoryEntity>> getEquipmentCategories() async {
+  final models = await remoteDataSource.getEquipmentCategories();
+  return List<EquipmentCategoryEntity>.from(models);
+}
+
+// UI uses where(...).firstOrNull ?? fallback (no covariant orElse closure)
+final match =
+    categories.where((c) => c.id == selected.first).firstOrNull ??
+    categories.first;
+```
+
+- **Why this solution is preferred:** Fixes the bug at both the data boundary (preventing covariant `List<Model>` leaks everywhere) and the call site (eliminating fragile `orElse` runtime type checks).
+- **Exceptions / caveats:** `firstWhere` with `orElse` is safe only when the runtime list type is guaranteed to match or be a supertype of the `orElse` return type (e.g. `Enum.values`).
+- **Regression scenario:**
+  - **Given** `EquipmentTypeDropdownField` receives a runtime `List<EquipmentCategoryModel>` typed as `List<EquipmentCategoryEntity>`
+  - **When** the user opens the selector sheet, picks an item, and taps Confirm
+  - **Then** `onCategoryChanged` receives the selected item with zero `TypeError` exceptions
+- **Automated test:** `test/features/equipment_owner/add_equipment/presentation/pages/add_equipment_page_test.dart` (`flutter test test/features/equipment_owner/add_equipment/presentation/pages/add_equipment_page_test.dart`)
+- **Verification:** Verified on Flutter / Dart 3 — `00:02 +2: All tests passed!` and `dart analyze` reported `No issues found!`.
+- **Related lessons:** `[NET-001]`
