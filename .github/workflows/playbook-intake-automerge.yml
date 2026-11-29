@@ -8,6 +8,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write
 
 concurrency:
   group: playbook-intake-automerge
@@ -77,13 +78,17 @@ jobs:
               "- Files under \`lessons/needs-agent-review/\` and \`projects/registry/*.json\` are validated by \`scripts/validate_playbook.mjs\` and auto-merged to \`main\` as **Needs Agent Review**." \
               "- A Review Agent will deduplicate, assign canonical IDs, promote approved lessons into \`lessons/*.md\`, and \`main\` will automatically sync back into all \`project/*\` branches.")
 
-            pr_url=$(gh pr create \
+            if ! pr_url=$(gh pr create \
               --base main \
               --head "$BRANCH_NAME" \
-              --label "needs-agent-review" \
               --title "playbook(intake): ${BRANCH_NAME} — Needs Agent Review" \
-              --body "$pr_body")
+              --body "$pr_body" 2>&1); then
+              echo "::error::gh pr create failed: $pr_url"
+              echo "::error::Enable 'Allow GitHub Actions to create and approve pull requests' in Settings -> Actions -> General -> Workflow permissions."
+              exit 1
+            fi
             pr_number=$(gh pr view "$pr_url" --json number --jq '.number')
+            gh pr edit "$pr_number" --add-label "needs-agent-review" || true
             echo "Created PR #$pr_number ($pr_url)"
           else
             echo "Reusing open PR #$pr_number"
