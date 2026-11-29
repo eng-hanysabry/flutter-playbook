@@ -239,16 +239,23 @@ After code-affecting work, report concisely:
 
 Never claim a lesson was applied if it was read after application investigation or implementation started. Never claim pre-investigation reads occurred unless the execution order in the tool trace explicitly proves it. Do not report PR creation, merge readiness, or merge status as completed. If the push fails, report the actual error and do not claim success.
 
-## 12. Playbook Review Agent protocol (promoting `Needs Agent Review`)
+## 12. Playbook Review Agent protocol — FIXED mandatory review & bidirectional sync rule
 
-When operating inside the `flutter-playbook` repository itself to review `lessons/needs-agent-review/` (triggered manually by the owner or via `/schedule`):
+Whenever an agent operates inside the `flutter-playbook` repository to review lessons (triggered manually by the owner or via `/schedule`), the following **fixed mandatory sequence** MUST be completed end-to-end before reporting success:
 
-1. Sync `main` with `origin/main` (`git fetch --all --prune && git merge --ff-only origin/main`).
-2. Read all pending `.md` files in `lessons/needs-agent-review/` (excluding `README.md`) and compare each against canonical `lessons/*.md`.
-3. For each pending file:
-   - Duplicate root cause + equivalent solution -> delete the pending intake file.
-   - Same root cause + materially better verified solution -> update the canonical lesson in `lessons/*.md` and delete the pending intake file.
-   - New confirmed root cause -> assign the next sequential ID in the target topic file (`STATE-###`, `UI-###`, `NET-###`, `NAV-###`), strip project-specific bleed (hardcoded fonts, brand colors, private endpoints, opaque internal rule numbers), ensure all 17 `LESSON_TEMPLATE.md` fields and `Related lessons` links are accurate, append to the target `lessons/*.md`, update `INDEX.md`, and delete the pending intake file.
-4. Run `node scripts/validate_playbook.mjs` and confirm `ERRORS=0`.
-5. Commit and push to `main` (or merge the review PR into `main` if branch protection requires a PR).
-6. Confirm GitHub Actions (`playbook-sync-project-branches.yml`) merges `main` back into all active `project/*` branches cleanly.
+1. **Fetch & inspect all branches:** Run `git fetch --all --prune` and inspect `main`, every `project/*` branch (`origin/project/*`), and `lessons/needs-agent-review/` for any pending lessons, updates, or unmerged branch commits.
+2. **Review & verify every lesson carefully:**
+   - Check every pending intake file in `lessons/needs-agent-review/` (excluding `README.md`) and any unmerged lesson commits on `project/*` branches.
+   - Deduplicate against canonical `lessons/*.md` (duplicate root cause + equivalent solution -> remove pending intake; same root cause + better verified solution -> update canonical lesson; new confirmed root cause -> assign next sequential ID `STATE-###` / `UI-###` / `NET-###` / `NAV-###`).
+   - Repair any broken formatting/fences, fix bugs in example snippets, verify all 17 `LESSON_TEMPLATE.md` fields and `Related lessons` cross-references, and strip project-specific bleed (hardcoded fonts, brand colors, private endpoints, opaque internal rule numbers).
+3. **Merge reviewed branches & promote to `main`:**
+   - Merge all reviewed `project/*` branches into `main` (using merge commits `--no-ff`, never force-pushing or discarding work), move promoted intake files into canonical `lessons/*.md`, delete processed intake files, and update `INDEX.md`.
+4. **Confirm all checks pass (`ERRORS=0`):**
+   - Run `node scripts/validate_playbook.mjs` on `main` and verify **`ERRORS=0`** (unique canonical IDs, all 17 template fields, balanced fences, valid cross-references, valid registry JSON, secret hygiene, and valid `.github/workflows/*.yml` syntax).
+5. **Push `main` and MANDATORILY merge `main` back into EVERY `project/*` branch (FIXED RULE):**
+   - Push `main` to `origin` (`git push origin main`, or merge the review PR if branch protection requires one).
+   - **Mandatory reverse merge:** Immediately after `main` is confirmed OK and updated, merge `main` back into **every active `project/*` branch** (both local external worktrees under `flutter-playbook-worktrees/<project-id>` and remote `origin/project/<project-id>` via `git push origin project/<project-id>`), matching the GitHub Actions back-sync (`playbook-sync-project-branches.yml`).
+   - If any branch has a merge conflict, resolve it safely without losing lessons or abort and report the exact conflict — never force-push or silently skip a branch.
+6. **Final verification gate:**
+   - Run `git fetch --all --prune`, `git ls-remote --heads origin`, `node scripts/validate_playbook.mjs`, and `git status -sb` across `main` and every `project/*` worktree.
+   - Do **not** finish the review until `main` and every `project/*` branch are confirmed clean, validated (`ERRORS=0`), and aligned with `origin`.

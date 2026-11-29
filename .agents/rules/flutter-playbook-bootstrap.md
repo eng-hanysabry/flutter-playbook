@@ -71,6 +71,7 @@ Before investigating, reading, or modifying application code, you MUST execute t
 - **External Git Only:** Write genuinely new or improved verified lessons as standalone intake files in `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` (never edit canonical `lessons/*.md` directly from an app branch) and commit/push only to `project/<project-id>`.
 - **Preflight failure:** If the Playbook worktree, required instructions, or relevant lessons cannot be located or read, stop before implementation and report the exact problem. Never claim the workflow was activated successfully unless the required pre-investigation reads succeeded.
 - **Scope control:** Always implement the smallest correct change that satisfies the user's request without unrelated refactoring. For non-engineering conversations, explanations, translations, and general questions that do not involve Flutter code changes or reviews, do not execute the engineering workflow.
+- **Fixed Post-Review Bidirectional Sync Rule (Playbook Maintenance):** Whenever a Playbook Review Agent reviews lessons in `flutter-playbook` and confirms all checks pass (`node scripts/validate_playbook.mjs` -> `ERRORS=0`), it MUST merge all reviewed `project/*` branches into `main`, push `main`, and immediately merge `main` back into **every** `project/*` branch (local worktrees and remote `origin/project/*`) so all branches stay 100% synced and clean.
 
 ## C. Git and approval boundaries
 

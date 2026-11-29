@@ -42,7 +42,7 @@ For every Flutter engineering task, before investigating, reading, or modifying 
 
 - **App agents:** Write new verified lessons or proposed improvements to `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` on `project/<project-id>` (never edit canonical `lessons/*.md` directly from app branches). GitHub Actions validates (`scripts/validate_playbook.mjs`) and auto-merges safe intake PRs into `main`, then syncs `main` back into all `project/*` branches.
 - **Preflight check:** Read canonical `lessons/*.md` first, and scan `lessons/needs-agent-review/` for any fresh unreviewed candidates matching the task (treat unreviewed entries with caution until promoted).
-- **Review Agent:** Deduplicates `lessons/needs-agent-review/*.md`, assigns canonical IDs, promotes approved lessons into `lessons/*.md`, updates this `INDEX.md`, deletes processed intake files, validates with `node scripts/validate_playbook.mjs`, and lands the update on `main` (which triggers automatic back-sync to all `project/*` branches).
+- **Review Agent (Fixed Mandatory Rule):** Reviews all pending `lessons/needs-agent-review/*.md` and any unmerged `project/*` branch commits, deduplicates, assigns canonical IDs, promotes approved lessons into `lessons/*.md`, updates this `INDEX.md`, deletes processed intake files, validates with `node scripts/validate_playbook.mjs` (`ERRORS=0`), merges/pushes to `main`, and **mandatorily merges `main` back into every `project/*` branch** (local worktrees + remote) confirming all branches are clean and synced.
 
 ## Deduplication (mandatory)
 
