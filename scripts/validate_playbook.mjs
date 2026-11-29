@@ -17,6 +17,7 @@ const __dirname = path.dirname(__filename);
 const ROOT = path.resolve(__dirname, '..');
 const INTAKE_DIR = path.join(ROOT, 'lessons', 'needs-agent-review');
 const REGISTRY_DIR = path.join(ROOT, 'projects', 'registry');
+const WORKFLOWS_DIR = path.join(ROOT, '.github', 'workflows');
 
 const CANONICAL_FILES = {
   'lessons/state-and-lifecycle.md': 'STATE',
@@ -283,6 +284,83 @@ function validateRegistry(errors) {
   return projects;
 }
 
+function validateWorkflows(errors) {
+  const workflows = [];
+  if (!fs.existsSync(WORKFLOWS_DIR)) {
+    return workflows;
+  }
+
+  const entries = fs
+    .readdirSync(WORKFLOWS_DIR)
+    .filter((name) => name.endsWith('.yml') || name.endsWith('.yaml'))
+    .sort();
+
+  for (const name of entries) {
+    const absPath = path.join(WORKFLOWS_DIR, name);
+    const relPath = `.github/workflows/${name}`;
+    workflows.push(relPath);
+
+    const raw = readUtf8(absPath);
+    checkSecrets(raw, relPath, errors);
+
+    if (raw.includes('\t')) {
+      errors.push(`${relPath}: contains tab character (YAML requires spaces)`);
+    }
+
+    for (const key of ['name:', 'on:', 'jobs:']) {
+      if (!new RegExp(`^${key}`, 'm').test(raw)) {
+        errors.push(`${relPath}: missing top-level YAML key '${key}'`);
+      }
+    }
+
+    // Validate literal block scalars (e.g. `run: |`) so unindented multiline text cannot break YAML
+    const lines = raw.split(/\r?\n/);
+    let inBlock = false;
+    let blockKeyIndent = 0;
+    let blockBodyIndent = null;
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      const indent = line.length - line.trimStart().length;
+
+      if (inBlock) {
+        if (trimmed === '') {
+          continue;
+        }
+        if (blockBodyIndent === null) {
+          if (indent <= blockKeyIndent) {
+            errors.push(`${relPath}:${i + 1}: expected indented block content after '|'`);
+            inBlock = false;
+          } else {
+            blockBodyIndent = indent;
+            continue;
+          }
+        } else if (indent >= blockBodyIndent) {
+          continue;
+        } else {
+          // Block ended cleanly only if this line looks like a valid YAML mapping/sequence entry
+          inBlock = false;
+          blockBodyIndent = null;
+          if (!/^([A-Za-z0-9_.-]+\s*:|-\s+|#)/.test(trimmed)) {
+            errors.push(
+              `${relPath}:${i + 1}: unexpected unindented line inside/after block scalar: '${trimmed.slice(0, 60)}'`,
+            );
+          }
+        }
+      }
+
+      if (!inBlock && /^\s*(?:-\s+)?[A-Za-z0-9_.-]+\s*:\s*[|>][-+]?\s*$/.test(line)) {
+        inBlock = true;
+        blockKeyIndent = indent;
+        blockBodyIndent = null;
+      }
+    }
+  }
+
+  return workflows;
+}
+
 function checkSafeIntakeOnly(baseRef, headRef) {
   let stdout;
   try {
@@ -355,11 +433,13 @@ function main() {
   const canonicalIds = validateCanonicalLessons(errors);
   const pendingFiles = validateIntakeLessons(new Set(canonicalIds), errors);
   const projects = validateRegistry(errors);
+  const workflows = validateWorkflows(errors);
 
   console.log(`CANONICAL_LESSONS=${canonicalIds.length}`);
   console.log(`CANONICAL_IDS=${canonicalIds.join(', ')}`);
   console.log(`PENDING_INTAKE_FILES=${pendingFiles.length}`);
   console.log(`REGISTERED_PROJECTS=${projects.join(', ')}`);
+  console.log(`WORKFLOWS=${workflows.length}`);
   console.log(`ERRORS=${errors.length}`);
 
   if (errors.length > 0) {

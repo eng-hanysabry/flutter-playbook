@@ -60,6 +60,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH_NAME: ${{ github.ref_name }}
+          SAFE_INTAKE: ${{ steps.allowlist.outputs.safe }}
+          DISALLOWED_LIST: ${{ steps.allowlist.outputs.disallowed }}
         run: |
           set -euo pipefail
 
@@ -70,28 +72,30 @@ jobs:
 
           pr_number=$(gh pr list --head "$BRANCH_NAME" --base main --state open --json number --jq '.[0].number // empty')
           if [ -z "$pr_number" ]; then
+            pr_body=$(printf '%s\n\n%s\n%s\n' \
+              "Automated intake PR from \`${BRANCH_NAME}\`." \
+              "- Files under \`lessons/needs-agent-review/\` and \`projects/registry/*.json\` are validated by \`scripts/validate_playbook.mjs\` and auto-merged to \`main\` as **Needs Agent Review**." \
+              "- A Review Agent will deduplicate, assign canonical IDs, promote approved lessons into \`lessons/*.md\`, and \`main\` will automatically sync back into all \`project/*\` branches.")
+
             pr_url=$(gh pr create \
               --base main \
               --head "$BRANCH_NAME" \
               --label "needs-agent-review" \
               --title "playbook(intake): ${BRANCH_NAME} — Needs Agent Review" \
-              --body "Automated intake PR from \`${BRANCH_NAME}\`.
-
-- Files under \`lessons/needs-agent-review/\` and \`projects/registry/*.json\` are validated by \`scripts/validate_playbook.mjs\` and auto-merged to \`main\` as **Needs Agent Review**.
-- A Review Agent will deduplicate, assign canonical IDs, promote approved lessons into \`lessons/*.md\`, and \`main\` will automatically sync back into all \`project/*\` branches.")
+              --body "$pr_body")
             pr_number=$(gh pr view "$pr_url" --json number --jq '.number')
             echo "Created PR #$pr_number ($pr_url)"
           else
             echo "Reusing open PR #$pr_number"
           fi
 
-          if [ "${{ steps.allowlist.outputs.safe }}" != "true" ]; then
+          if [ "$SAFE_INTAKE" != "true" ]; then
             echo "merged=false" >> "$GITHUB_OUTPUT"
-            gh pr comment "$pr_number" --body "Auto-merge skipped because this branch modifies files outside the safe intake allowlist (\`lessons/needs-agent-review/*.md\` and \`projects/registry/*.json\`):
-
-${{ steps.allowlist.outputs.disallowed }}
-
-Please review and merge manually (or via Review Agent)."
+            comment_body=$(printf '%s\n\n%s\n\n%s\n' \
+              "Auto-merge skipped because this branch modifies files outside the safe intake allowlist (\`lessons/needs-agent-review/*.md\` and \`projects/registry/*.json\`):" \
+              "$DISALLOWED_LIST" \
+              "Please review and merge manually (or via Review Agent).")
+            gh pr comment "$pr_number" --body "$comment_body"
             exit 0
           fi
 
