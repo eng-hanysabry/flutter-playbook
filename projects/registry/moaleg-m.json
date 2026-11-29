@@ -1,0 +1,19 @@
+{
+  "project_id": "moaleg-m",
+  "display_name": "Moaleg",
+  "git_remotes": [
+    "github.com/geexar/moaleg-m",
+    "https://github.com/geexar/moaleg-m.git",
+    "git@github.com:geexar/moaleg-m.git"
+  ],
+  "playbook_branch": "project/moaleg-m",
+  "profile": {
+    "stack": [
+      "flutter",
+      "dart"
+    ],
+    "architecture": "feature-modular-clean-architecture-cubit-modular",
+    "flutter_version": "3.35.1",
+    "dart_version": ">=3.8.1 <4.0.0 (runtime 3.9.0)"
+  }
+}
