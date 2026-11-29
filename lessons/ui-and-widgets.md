@@ -648,11 +648,314 @@ Container(
 ```
 
 - **Why this solution is preferred:** Centers text cleanly without clipping descenders or diacritics across varying localized strings, ScreenUtil scaling factors, and dynamic system text scaling.
-- **Exceptions / caveats:** When a button's height is determined dynamically by its content (no fixed `height:`), symmetric vertical padding is appropriate and necessary. Using `BoxConstraints(minHeight: 48.h)` instead of a rigid `height: 48.h` also keeps buttons accessible under large system font scaling (`MediaQuery.textScaler`).
+- **Exceptions / caveats:** When a button's height is determined dynamically by its content (no fixed `height:`), symmetric vertical padding is appropriate and necessary. Using `BoxConstraints(minHeight: 48.h)` instead of a rigid `height: 48.h` also keeps buttons accessible under large system font scaling (`MediaQuery.textScaler`). The exact same root cause also affects compact fixed-height micro-badges (`height < 24.h`, e.g. rating pills displaying digits or Arabic status tags): center content with `alignment: Alignment.center`, use a controlled tight line height (`height: 1.0` to `1.1`), and keep vertical padding minimal (`<= 2.h`) or zero so descenders (`ج`, `ر`, `ز`, `ي`) and digits never clip.
 - **Regression scenario:**
   - **Given** Client Profile and Provider Profile screens with dangerous action logout buttons
   - **When** the page renders in Arabic
   - **Then** the text "تسجيل الخروج" must render with full descenders visible and zero bottom border clipping
 - **Automated test:** `test/features/provider/profile/presentation/pages/profile_details_page_test.dart` (`flutter test test/features/provider/profile/presentation/pages/profile_details_page_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all profile tests passed cleanly.
-- **Related lessons:** `[UI-005]`, `[UI-008]`
+- **Related lessons:** `[UI-005]`, `[UI-008]`, `[UI-013]`
+
+---
+
+## [UI-011] Prevent double-alpha tint stacking, transparency loss, and parallax image distortion in translucent SliverAppBar headers
+
+- **Scope:** Shared (`moaleg-m`)
+- **Categories:** detail views, media, responsive UI, shared components
+- **Lifecycle:** initial-load, resize-rotation
+- **Technical areas / data flow:** `SliverAppBar`, `FlexibleSpaceBar`, `CollapseMode`, `forceMaterialTransparency`, `RepaintBoundary`, `IndexedStack`, `SystemUiOverlayStyle`
+- **Applies when:** Flutter 3.x / Dart 3.x detail screens using a pinned translucent `SliverAppBar` over a hero image or multi-image gallery
+- **Symptom:**
+  1. The expanded header appears noticeably darker than the Figma translucent tint (stacked alpha) and abruptly lightens when scrolled to its collapsed/pinned state—or turns completely transparent (`0%` opacity) when pinned.
+  2. Scrolling squishes the hero image's aspect ratio, and switching gallery thumbnails causes visible image re-decoding flicker.
+- **Reproduction:**
+  1. Apply a translucent `backgroundColor` (e.g., 10% alpha) on BOTH `SliverAppBar.backgroundColor` and a child `Container` inside `FlexibleSpaceBar.background`, and/or set `forceMaterialTransparency: true`.
+  2. Leave `FlexibleSpaceBar.collapseMode` at its default (`CollapseMode.parallax`) and rebuild a single `Image` widget on thumbnail tap instead of keeping decoded images mounted.
+- **Root cause:**
+  1. Painting a translucent color on both `SliverAppBar.backgroundColor` and `FlexibleSpaceBar.background` alpha-composites two translucent layers (`1 - (1 - 0.1)^2 = 19%` opacity when expanded) that collapses to one layer when pinned.
+  2. `forceMaterialTransparency: true` suppresses `SliverAppBar.backgroundColor` once scrolled/pinned, dropping the translucent tint to `0%`.
+  3. `CollapseMode.parallax` shifts and clips the hero layout during scroll, distorting focal framing, while swapping widget instances triggers full decode cycles on every gallery switch.
+- **Rule:** Apply translucent tint strictly on `SliverAppBar.backgroundColor`, keep `FlexibleSpaceBar.background` transparent, omit `forceMaterialTransparency: true`, set `collapseMode: CollapseMode.pin`, match `SystemUiOverlayStyle` to the surface brightness, and wrap multi-image hero galleries in `RepaintBoundary` + `IndexedStack`.
+- **Bad pattern:**
+
+```dart
+SliverAppBar(
+  pinned: true,
+  backgroundColor: colorScheme.primary.withValues(alpha: 0.10),
+  forceMaterialTransparency: true, // BUG: drops translucent tint to 0% when pinned!
+  flexibleSpace: FlexibleSpaceBar(
+    // Default CollapseMode.parallax distorts hero image during scroll
+    background: Container(
+      // BUG: double-alpha stacking (~19% expanded, then jumps on scroll)
+      color: colorScheme.primary.withValues(alpha: 0.10),
+      child: Image.network(images[activeIndex], fit: BoxFit.cover), // Re-decodes on switch
+    ),
+  ),
+)
+```
+
+- **Good pattern:**
+
+```dart
+SliverAppBar(
+  pinned: true,
+  expandedHeight: 185,
+  backgroundColor: colorScheme.primary.withValues(alpha: 0.10),
+  elevation: 0,
+  scrolledUnderElevation: 0,
+  systemOverlayStyle: const SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: Brightness.dark,
+    statusBarBrightness: Brightness.light,
+  ),
+  flexibleSpace: FlexibleSpaceBar(
+    collapseMode: CollapseMode.pin,
+    background: RepaintBoundary(
+      child: IndexedStack(
+        index: activeIndex,
+        children: [
+          for (final url in images)
+            Image.network(url, key: ValueKey(url), fit: BoxFit.cover),
+        ],
+      ),
+    ),
+  ),
+)
+```
+
+- **Why this solution is preferred:** Keeps header opacity mathematically identical across expanded, scrolling, and pinned states, ensures legible status-bar icons, prevents hero image squish, and eliminates gallery thumbnail flicker without third-party dependencies.
+- **Exceptions / caveats:** `forceMaterialTransparency: true` is only appropriate when the app bar is intentionally 100% transparent in both expanded and pinned states. For galleries with dozens of very large images, prefer a `PageView.builder` with image caching rather than mounting every slide eagerly in an `IndexedStack`.
+- **Regression scenario:**
+  - **Given** a detail screen with a pinned translucent `SliverAppBar` and a 3-image hero gallery
+  - **When** the user switches between gallery thumbnails and scrolls the body up and down
+  - **Then** the header tint remains constant without double-alpha darkening or transparency loss, status bar icons remain readable, and the hero image does not squish or flicker
+- **Automated test:** `not yet automated` (consolidated from confirmed Flutter `SliverAppBar` visual parity defects resolved across `benaaamen-m` detail screens; no standalone `SliverAppBar` widget test exists yet in `moaleg-m`)
+- **Verification:** Confirmed via Flutter 3.x `SliverAppBar` / `FlexibleSpaceBar` source mechanics and resolved visual parity fixes (`docs/ui_workflow/reusable_ui_rules.md` #1–#2); marked as verified framework rule, pending dedicated widget test when a `SliverAppBar` screen is added in `moaleg-m`.
+- **Related lessons:** `[UI-002]`
+
+---
+
+## [UI-012] Preserve TextFormField input across soft-keyboard dismissal and ListView scroll recycling with keep-alive and persistent controllers
+
+- **Scope:** Shared (`moaleg-m`)
+- **Categories:** forms, responsive UI, shared components
+- **Lifecycle:** submit, update-save, resize-rotation
+- **Technical areas / data flow:** `TextFormField`, `TextEditingController`, `AutomaticKeepAliveClientMixin`, `MediaQuery.viewInsets`, `ListView` recycling
+- **Applies when:** Flutter 3.x / Dart 3.x scrollable forms (`ListView`, `CustomScrollView`, `PageView`, multi-step wizards) where users enter text, dismiss the soft keyboard, or scroll fields off-screen
+- **Symptom:** Text typed into a form field silently disappears and resets to `''` or `initialValue` when the user closes the soft keyboard (`viewInsets.bottom -> 0`), taps another field, or scrolls the field out of the viewport and back.
+- **Reproduction:**
+  1. Place a `TextFormField(initialValue: state.name)` (or create a `TextEditingController` inside `build()`) inside a `ListView` without keep-alive or a persistent controller.
+  2. Type text into the field, then dismiss the keyboard (`FocusManager.instance.primaryFocus?.unfocus()`) or scroll past `cacheExtent` and back.
+  3. Flutter disposes and recreates the `FormFieldState`, wiping the user's unsaved text back to `initialValue`.
+- **Root cause:** `ListView` unmounts off-screen children once they leave `cacheExtent`, and keyboard inset changes trigger ancestor layout rebuilds. When a field relies solely on `initialValue` or an ephemeral controller allocated during `build()`, unmounting or rebuilding discards the internal `EditableTextState` buffer. Static visual diffs never catch this because it only manifests during interactive focus/scroll lifecycles.
+- **Rule:** Always back scrollable or multi-step form fields with a persistent `TextEditingController` owned outside `build()` (in a `State`, Cubit/BLoC, or a reusable field wrapper mixing in `AutomaticKeepAliveClientMixin` with `wantKeepAlive => true` and `super.build(context)`), and verify text survival in widget tests across keyboard unfocus and scrolling.
+- **Bad pattern:**
+
+```dart
+// BUG: Controller recreated on every rebuild or relying solely on initialValue in a ListView
+class ProfileNameField extends StatelessWidget {
+  const ProfileNameField({super.key, required this.initialName});
+  final String initialName;
+
+  @override
+  Widget build(BuildContext context) {
+    // Recreating a controller here or omitting keep-alive wipes typed text on scroll/unfocus!
+    return TextFormField(initialValue: initialName);
+  }
+}
+```
+
+- **Good pattern:**
+
+```dart
+class KeepAliveTextField extends StatefulWidget {
+  const KeepAliveTextField({super.key, this.controller, this.initialValue});
+  final TextEditingController? controller;
+  final String? initialValue;
+
+  @override
+  State<KeepAliveTextField> createState() => _KeepAliveTextFieldState();
+}
+
+class _KeepAliveTextFieldState extends State<KeepAliveTextField>
+    with AutomaticKeepAliveClientMixin {
+  TextEditingController? _fallbackController;
+
+  TextEditingController get _effectiveController =>
+      widget.controller ??
+      (_fallbackController ??= TextEditingController(text: widget.initialValue));
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void dispose() {
+    _fallbackController?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context); // Mandatory for AutomaticKeepAliveClientMixin
+    return TextFormField(
+      controller: _effectiveController,
+      onTapOutside: (_) => FocusScope.of(context).unfocus(),
+    );
+  }
+}
+```
+
+- **Why this solution is preferred:** Prevents catastrophic form data loss during normal mobile keyboard dismissal and scrolling, keeps controller lifecycles leak-free, and decouples input preservation from parent rebuilds.
+- **Exceptions / caveats:** Always remember to call `super.build(context)` inside `build` when using `AutomaticKeepAliveClientMixin`, and dispose only controllers you created internally (never dispose an externally passed `widget.controller`). For huge forms (50+ fields), store draft values in a Cubit/BLoC state rather than keeping dozens of heavy subtrees alive simultaneously.
+- **Regression scenario:**
+  - **Given** a scrollable registration or edit form containing multiple text fields
+  - **When** the user enters text into the first field, dismisses the soft keyboard (`FocusManager.instance.primaryFocus?.unfocus()`), and scrolls the field off-screen and back
+  - **Then** the entered text remains intact in the field without resetting to `''` or `initialValue`
+- **Automated test:** Shared widget-test assertion helper `expectInputPersistsAcrossUnfocus` in `test/helpers/pump_app.dart` (harness verified via `flutter test --no-pub test/helpers_pump_app_test.dart`)
+- **Verification:** Harness verified on Flutter 3.35.1 / Dart 3.9.0 (`00:01 +1: All tests passed!`); root cause confirmed across multi-step registration forms in `benaaamen-m` and enforced in `moaleg-m`'s shared widget test harness.
+- **Related lessons:** `[STATE-003]`, `[UI-013]`
+
+---
+
+## [UI-013] Set tester.view.physicalSize and devicePixelRatio in flutter_screenutil widget tests and constrain Row text and badges against RTL overflow
+
+- **Scope:** Shared (`moaleg-m`)
+- **Categories:** testing, responsive UI, shared components, forms
+- **Lifecycle:** initial-load, localization, resize-rotation
+- **Technical areas / data flow:** `flutter_test` (`TestFlutterView.physicalSize`, `devicePixelRatio`), `flutter_screenutil` (`ScreenUtilInit`), `Row`, `Flexible`, `Expanded`, `ConstrainedBox`
+- **Applies when:** Flutter 3.x / Dart 3.x apps using `flutter_screenutil` and horizontal `Row` layouts (dual-column form fields, cards with badges, RTL Arabic labels) tested with `flutter_test`
+- **Symptom:**
+  1. Widget tests using only `tester.binding.setSurfaceSize(...)` compute wildly distorted `.w` / `.h` / `.sp` scales under `ScreenUtilInit`, causing false layout measurements or massive `RenderFlex overflowed by ... pixels` failures that diverge from real devices.
+  2. Unconstrained `Text` widgets or dual-column form rows/badges inside a `Row` overflow horizontally on narrow viewports (`320–375dp`) or longer Arabic/localized strings.
+- **Reproduction:**
+  1. In a widget test wrapping a screen in `ScreenUtilInit`, call only `tester.binding.setSurfaceSize(const Size(375, 812))` without setting `tester.view.physicalSize` and `tester.view.devicePixelRatio = 1.0`.
+  2. Place two text fields or a `Text` label + badge directly inside a `Row` without `Flexible`/`Expanded` or badge `ConstrainedBox`, then pump at `320dp`–`375dp` width in Arabic RTL.
+- **Root cause:**
+  1. `ScreenUtilInit` reads `View.of(context)` / `MediaQuery` derived from `tester.view.physicalSize` and `devicePixelRatio` (default test surface is `2400×1800` at `3.0` DPR = `800×600` logical px). Setting `setSurfaceSize` alone without updating `tester.view.physicalSize` and `devicePixelRatio` leaves `ScreenUtil` scaling against an unintended viewport ratio.
+  2. `Row` passes unbounded horizontal constraints (`maxWidth: double.infinity`) to non-flex children, so any long localized text or unexpanded dual-column input overflows the screen width.
+- **Rule:** In widget tests with `flutter_screenutil`, explicitly set `tester.view.physicalSize = Size(w, h)` and `tester.view.devicePixelRatio = 1.0` with `addTearDown` resets (testing narrow-to-tablet widths in both RTL and LTR); wrap every `Text` and side-by-side form column inside a `Row` in `Flexible`/`Expanded` (`maxLines` + `TextOverflow.ellipsis`) and cap sibling badges with `ConstrainedBox`. Treat a test-only `RenderFlex` overflow as a real UI bug—fix the widget, never the test.
+- **Bad pattern:**
+
+```dart
+// BAD (test): setSurfaceSize alone leaves ScreenUtil scaling off default 800x600 test view
+await tester.binding.setSurfaceSize(const Size(375, 812));
+
+// BAD (widget): Unbounded Text and unexpanded dual columns overflow on narrow/RTL screens
+Row(
+  children: [
+    Text(longLocalizedTitle), // Overflows!
+    StatusBadge(label: statusLabel),
+  ],
+)
+```
+
+- **Good pattern:**
+
+```dart
+// GOOD (test): Configure tester.view.physicalSize + DPR 1.0 with teardown resets
+tester.view.physicalSize = const Size(428, 926);
+tester.view.devicePixelRatio = 1.0;
+addTearDown(() {
+  tester.view.resetPhysicalSize();
+  tester.view.resetDevicePixelRatio();
+});
+
+// GOOD (widget): Constrain text and sibling badges cleanly inside Row
+Row(
+  children: [
+    Expanded(
+      child: Text(
+        longLocalizedTitle,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+    ),
+    const SizedBox(width: 8),
+    ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 140),
+      child: StatusBadge(label: statusLabel),
+    ),
+  ],
+)
+```
+
+- **Why this solution is preferred:** Ensures `flutter_screenutil` widget tests match exact mobile/tablet viewport geometry across `320dp–768dp` in both Arabic (RTL) and English (LTR), catching real overflow bugs before they reach production devices.
+- **Exceptions / caveats:** When testing high system text scaling (`MediaQuery.textScaler`), consider allowing `Wrap` or multi-line (`maxLines: 2`) layouts where a single truncated line would hide critical information. Always reset BOTH `physicalSize` and `devicePixelRatio` in `addTearDown` so subsequent tests in the same file are unaffected.
+- **Regression scenario:**
+  - **Given** a screen wrapped in `ScreenUtilInit` containing horizontal `Row` headers, cards, and dual-column form inputs
+  - **When** pumped via `pumpMoalegApp` across widths `320, 428, 768` in both `Locale('ar')` (RTL) and `Locale('en')` (LTR) with `tester.view.physicalSize` and `devicePixelRatio = 1.0`
+  - **Then** the screen renders with exact design scaling and zero `RenderFlex` overflow exceptions
+- **Automated test:** `test/helpers/pump_app.dart` + `test/helpers_pump_app_test.dart` (`flutter test --no-pub test/helpers_pump_app_test.dart`)
+- **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — `00:01 +1: All tests passed!` across widths `320`, `428`, and `768` in both `ar` (RTL) and `en` (LTR).
+- **Related lessons:** `[UI-005]`, `[UI-010]`, `[UI-012]`, `[UI-014]`
+
+---
+
+## [UI-014] Order Row children logically for Flutter RTL (children[0] = physical right) and use BorderRadiusDirectional for edge-hugging segmented tab indicators
+
+- **Scope:** Shared (`moaleg-m`)
+- **Categories:** responsive UI, shared components, navigation
+- **Lifecycle:** initial-load, localization
+- **Technical areas / data flow:** `Directionality` (`TextDirection.rtl` / `TextDirection.ltr`), `Row`, `CrossAxisAlignment.start`, `TextAlign.start`, `BorderRadiusDirectional`
+- **Applies when:** Flutter 3.x / Dart 3.x multi-locale apps supporting Arabic/Hebrew (RTL) alongside English (LTR) with horizontal cards, action buttons with trailing icons, selection/plan tiers, and rounded segmented tab bars
+- **Symptom:**
+  1. In Arabic RTL, trailing icons/chevrons appear on the physical right instead of the physical left, leading avatars/badges swap to the wrong edge, or the primary/default selection card appears on the left instead of the right.
+  2. In rounded segmented tab containers, the active tab indicator renders a sharp square outer corner protruding past the rounded parent container in RTL.
+- **Reproduction:**
+  1. Under `TextDirection.rtl`, place a trailing chevron at `Row.children[0]` (thinking index `0` is physical left) and the title at `Row.children[1]`.
+  2. Style the first tab's active indicator with physical `BorderRadius.only(bottomLeft: Radius.circular(10))` instead of `BorderRadiusDirectional.only(bottomStart: Radius.circular(10))`.
+- **Root cause:** Flutter's `Row` lays out children along the active `TextDirection`: in `TextDirection.rtl`, `children[0]` is physical **RIGHT** (Start) and `children[last]` is physical **LEFT** (End). Similarly, `BorderRadius.only(bottomLeft: ...)` is locked to physical screen coordinates and does not flip in RTL, whereas `BorderRadiusDirectional` resolves `start`/`end` automatically against `Directionality.of(context)`.
+- **Rule:** Always author `Row` children in logical Start-to-End order (`children[0]` = leading avatar/icon/primary option = physical right in RTL; `children[last]` = trailing chevron/action icon = physical left in RTL), use `CrossAxisAlignment.start` / `TextAlign.start`, and use `BorderRadiusDirectional` (or explicit `TextDirection.rtl` corner branching) for outer-edge tab indicators and asymmetric badges.
+- **Bad pattern:**
+
+```dart
+// BAD: Inverted RTL button order (icon at children[0] appears on physical RIGHT in Arabic!)
+Row(
+  children: [
+    IconWidget(),
+    const SizedBox(width: 6),
+    Text(label),
+  ],
+)
+
+// BAD: Physical bottomLeft breaks the rounded bottom-right outer edge of Tab 0 in RTL
+BoxDecoration(
+  borderRadius: isFirstTab
+      ? const BorderRadius.only(bottomLeft: Radius.circular(10))
+      : BorderRadius.zero,
+)
+```
+
+- **Good pattern:**
+
+```dart
+// GOOD: Logical Start -> End order (Text at physical RIGHT, trailing icon at physical LEFT in RTL)
+Row(
+  mainAxisAlignment: MainAxisAlignment.center,
+  children: [
+    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis)),
+    const SizedBox(width: 6),
+    TrailingArrowIcon(),
+  ],
+)
+
+// GOOD: Direction-aware outer corner radius flips cleanly between RTL and LTR
+BoxDecoration(
+  borderRadius: isFirstTab
+      ? const BorderRadiusDirectional.only(bottomStart: Radius.circular(10))
+      : isLastTab
+          ? const BorderRadiusDirectional.only(bottomEnd: Radius.circular(10))
+          : BorderRadius.zero,
+)
+```
+
+- **Why this solution is preferred:** Eliminates manual RTL mirroring hacks, keeps both Arabic (RTL) and English (LTR) layouts visually accurate from a single widget tree, and aligns directly with Flutter's `Directionality` layout model.
+- **Exceptions / caveats:** Only use physical `BorderRadius.only(left/right)` or `Directionality(textDirection: TextDirection.ltr, ...)` for inherently directional content such as international phone numbers (`+966 ...`), URLs, or numeric OTP digit inputs. In widget tests, assert physical coordinates (`tester.getTopLeft(primary).dx > tester.getTopLeft(secondary).dx` in RTL) to catch regressions automatically.
+- **Regression scenario:**
+  - **Given** a horizontal card, trailing-icon action button, or segmented tab bar rendered under `Locale('ar')` (RTL) and `Locale('en')` (LTR)
+  - **When** the widget pumps in both locales
+  - **Then** in RTL, `children[0]` renders at a greater `dx` (physical right) than `children[last]`, and the first tab's rounded outer corner aligns flush with the bottom-right container boundary (and bottom-left in LTR)
+- **Automated test:** `test/helpers_pump_app_test.dart` verifies dual-locale RTL/LTR rendering (`flutter test --no-pub test/helpers_pump_app_test.dart`); feature screens assert RTL `dx` coordinates in widget tests.
+- **Verification:** Dual-locale RTL/LTR harness verified on Flutter 3.35.1 / Dart 3.9.0 (`00:01 +1: All tests passed!`).
+- **Related lessons:** `[UI-005]`, `[UI-007]`, `[UI-013]`
