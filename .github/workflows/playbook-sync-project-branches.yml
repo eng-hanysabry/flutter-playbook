@@ -1,0 +1,59 @@
+name: Sync main to Project Branches
+
+on:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: playbook-sync-project-branches
+  cancel-in-progress: false
+
+jobs:
+  sync-branches:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main with full history
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Merge main back into every project/* branch
+        run: |
+          set -euo pipefail
+          git fetch origin --prune
+
+          branches=$(git for-each-ref --format='%(refname:short)' refs/remotes/origin/project/)
+          if [ -z "$branches" ]; then
+            echo "No remote project/* branches found."
+            exit 0
+          fi
+
+          for remote_ref in $branches; do
+            branch="${remote_ref#origin/}"
+            echo "=== Checking $branch ==="
+
+            if git merge-base --is-ancestor origin/main "$remote_ref"; then
+              echo "$branch is already up to date with main."
+              continue
+            fi
+
+            git checkout -B "$branch" "$remote_ref"
+            if git merge --no-edit origin/main; then
+              git push origin "$branch"
+              echo "Synced $branch with main."
+            else
+              git merge --abort || true
+              echo "::warning::Merge conflict syncing main into $branch — skipped safely for manual/agent resolution."
+            fi
+          done

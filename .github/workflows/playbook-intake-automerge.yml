@@ -1,0 +1,114 @@
+name: Playbook Intake Auto-Merge (Needs Agent Review)
+
+on:
+  push:
+    branches:
+      - 'project/**'
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: playbook-intake-automerge
+  cancel-in-progress: false
+
+jobs:
+  intake-automerge:
+    runs-on: ubuntu-latest
+    outputs:
+      merged: ${{ steps.merge.outputs.merged }}
+    steps:
+      - name: Checkout branch with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether branch is ahead of main
+        id: ahead
+        run: |
+          git fetch origin main
+          ahead_count=$(git rev-list --count origin/main..HEAD)
+          echo "ahead_count=$ahead_count" >> "$GITHUB_OUTPUT"
+          echo "Commits ahead of origin/main: $ahead_count"
+
+      - name: Validate playbook files
+        if: steps.ahead.outputs.ahead_count != '0'
+        run: node scripts/validate_playbook.mjs
+
+      - name: Check safe intake allowlist
+        id: allowlist
+        if: steps.ahead.outputs.ahead_count != '0'
+        run: |
+          output=$(node scripts/validate_playbook.mjs --check-safe-intake-only origin/main HEAD)
+          echo "$output"
+          if echo "$output" | grep -q "^SAFE_INTAKE_ONLY=true$"; then
+            echo "safe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+          fi
+          disallowed=$(echo "$output" | grep "^DISALLOWED=" | sed 's/^DISALLOWED=/- /' || true)
+          {
+            echo "disallowed<<EOF"
+            echo "$disallowed"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Ensure PR exists and auto-merge safe Needs-Agent-Review intake
+        id: merge
+        if: steps.ahead.outputs.ahead_count != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+
+          # Ensure 'needs-agent-review' label exists (ignore error if it already exists)
+          gh label create "needs-agent-review" \
+            --description "Pending Playbook Agent Review & canonical promotion" \
+            --color "FBCA04" 2>/dev/null || true
+
+          pr_number=$(gh pr list --head "$BRANCH_NAME" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -z "$pr_number" ]; then
+            pr_url=$(gh pr create \
+              --base main \
+              --head "$BRANCH_NAME" \
+              --label "needs-agent-review" \
+              --title "playbook(intake): ${BRANCH_NAME} — Needs Agent Review" \
+              --body "Automated intake PR from \`${BRANCH_NAME}\`.
+
+- Files under \`lessons/needs-agent-review/\` and \`projects/registry/*.json\` are validated by \`scripts/validate_playbook.mjs\` and auto-merged to \`main\` as **Needs Agent Review**.
+- A Review Agent will deduplicate, assign canonical IDs, promote approved lessons into \`lessons/*.md\`, and \`main\` will automatically sync back into all \`project/*\` branches.")
+            pr_number=$(gh pr view "$pr_url" --json number --jq '.number')
+            echo "Created PR #$pr_number ($pr_url)"
+          else
+            echo "Reusing open PR #$pr_number"
+          fi
+
+          if [ "${{ steps.allowlist.outputs.safe }}" != "true" ]; then
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+            gh pr comment "$pr_number" --body "Auto-merge skipped because this branch modifies files outside the safe intake allowlist (\`lessons/needs-agent-review/*.md\` and \`projects/registry/*.json\`):
+
+${{ steps.allowlist.outputs.disallowed }}
+
+Please review and merge manually (or via Review Agent)."
+            exit 0
+          fi
+
+          # Attempt immediate merge commit (works when main has no blocking review rule);
+          # fall back to GitHub auto-merge if branch protection requires checks/approvals.
+          if gh pr merge "$pr_number" --merge; then
+            echo "Merged intake PR #$pr_number into main."
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Direct gh pr merge did not complete immediately; attempting --auto --merge."
+            gh pr merge "$pr_number" --auto --merge || true
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  sync-back-to-branches:
+    needs: intake-automerge
+    if: needs.intake-automerge.outputs.merged == 'true'
+    uses: ./.github/workflows/playbook-sync-project-branches.yml
+    permissions:
+      contents: write

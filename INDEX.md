@@ -36,6 +36,13 @@ For every Flutter engineering task, before investigating, reading, or modifying 
 | Screens, widgets, forms, responsive layout, themes, ScreenUtil, RTL/localization, typography, HTML/WebView, accessibility, shared components | `lessons/ui-and-widgets.md` | `VoidCallback` tear-off bug, scaffold ambient layers, disabled product variants, WebView Base64 images, schedule sorting/chips, persistent upload slots, zero-rating analytics, CMS HTML/FAQ height, Arabic descender clipping (buttons & micro-badges), translucent `SliverAppBar` double-alpha & parallax squish, form keep-alive persistence, `ScreenUtil` test `physicalSize` & `Row` overflow, RTL `Row` ordering & `BorderRadiusDirectional` | `UI-001` – `UI-014` |
 | REST/GraphQL, Dio, repositories, DTO/entity mapping, pagination, search, cache, retry, offline handling, auth refresh | `lessons/network-and-api.md` | transaction direction polarity, covariant `List<Model>` / `firstWhere` `TypeError`, global Dio no-internet interceptor, synthetic offline write fallbacks & cache invalidation | `NET-001` – `NET-004` |
 | Navigation, `flutter_modular` routes, deep links, app lifecycle, notifications, maps/location, uploads, native Android/iOS, build/release | `lessons/navigation-and-platform.md` | Modular `r.child` trailing slash, `analysis_options.yaml` `analyzer.exclude` performance, route disposal, async context, permissions, plugin lifecycle, Podfile/Gradle and platform differences | `NAV-001` – `NAV-002` |
+| **Needs Agent Review (Unreviewed Intake Queue)** | `lessons/needs-agent-review/` | New/updated candidate lessons auto-merged from `project/*` branches awaiting Playbook Agent Review and canonical ID assignment | `PENDING` |
+
+## Needs Agent Review intake & promotion
+
+- **App agents:** Write new verified lessons or proposed improvements to `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` on `project/<project-id>` (never edit canonical `lessons/*.md` directly from app branches). GitHub Actions validates (`scripts/validate_playbook.mjs`) and auto-merges safe intake PRs into `main`, then syncs `main` back into all `project/*` branches.
+- **Preflight check:** Read canonical `lessons/*.md` first, and scan `lessons/needs-agent-review/` for any fresh unreviewed candidates matching the task (treat unreviewed entries with caution until promoted).
+- **Review Agent:** Deduplicates `lessons/needs-agent-review/*.md`, assigns canonical IDs, promotes approved lessons into `lessons/*.md`, updates this `INDEX.md`, deletes processed intake files, validates with `node scripts/validate_playbook.mjs`, and lands the update on `main` (which triggers automatic back-sync to all `project/*` branches).
 
 ## Deduplication (mandatory)
 

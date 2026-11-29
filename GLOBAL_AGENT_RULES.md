@@ -149,34 +149,35 @@ Before creating or updating a lesson, compare all relevant lessons using confirm
 6. Report exact test paths and actual results: passed, failed, blocked, or not run. A Given/When/Then lesson is not proof that an executable test exists.
 7. If a regression test cannot reasonably be automated, explain why and provide reproducible manual steps.
 
-## 7. Capture knowledge after a resolved bug
+## 7. Capture knowledge after a resolved bug (Needs Agent Review intake)
 
 Knowledge capture is part of completing a resolved bug. Do not ask whether the developer wants to remember it.
 
-1. Run duplicate comparison first.
-2. Reuse an equivalent canonical lesson; do not append the same lesson again.
-3. Improve an existing lesson only when the new solution is materially better and verified.
-4. Create one new lesson only when the root cause is genuinely new.
-5. Use the relevant one of the four topic files initially. A lesson may carry multiple screen-category, lifecycle and data-flow tags but must be stored once.
-6. Include: unique ID/title; shared or project-specific scope; relevant categories/lifecycle/data-flow tags; SDK/package/platform/architecture applicability; symptom; reproduction; confirmed root cause or explicit hypothesis; concise prevention rule; concrete BAD and GOOD Dart examples; exceptions; Given/When/Then scenario; actual regression test path/command/result; related lesson IDs.
-7. Keep project-specific notes separate and non-sensitive. Never store secrets, credentials, private endpoints, customer PII or proprietary business rules in a repository accessible to other projects.
-8. Update `INDEX.md` only when a new routing topic or meaningful coverage is introduced.
+1. Run duplicate comparison first against canonical `lessons/*.md` AND any pending files in `lessons/needs-agent-review/`.
+2. Reuse an equivalent canonical lesson; do not create a duplicate file, commit, or push.
+3. For a genuinely new confirmed root cause OR a materially better verified solution to an existing canonical lesson, create a standalone intake file on `project/<project-id>` under:
+   `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md`
+   Do **not** edit canonical `lessons/*.md` or assign a numeric ID (`UI-###`, `NET-###`) directly from an app project branch; that prevents cross-project merge conflicts and ID collisions.
+4. Start the intake file with:
+   - `## [PENDING] Short, specific lesson title`
+   - `- **Status:** NEEDS_AGENT_REVIEW`
+   - `- **Target topic:** lessons/<topic>.md` (`state-and-lifecycle.md`, `ui-and-widgets.md`, `network-and-api.md`, or `navigation-and-platform.md`)
+   - `- **Action:** create` (or `update (<LESSON-ID>)` when improving an existing canonical lesson)
+5. Include all 17 `LESSON_TEMPLATE.md` fields: Scope, Categories, Lifecycle, Technical areas / data flow, Applies when, Symptom, Reproduction, Root cause, Rule, Bad pattern, Good pattern, Why this solution is preferred, Exceptions / caveats, Regression scenario, Automated test, Verification, and Related lessons.
+6. Keep project-specific notes separate and non-sensitive. Never store secrets, credentials, private endpoints, customer PII or proprietary business rules in a repository accessible to other projects.
+7. Run `node scripts/validate_playbook.mjs` before committing to verify schema, fences, and secret hygiene.
 
-## 8. Automatic playbook Git workflow — manual PR and merge ownership
+## 8. Automatic playbook Git workflow — CI intake auto-merge & back-sync
 
 Only perform Git writes when a lesson is genuinely created or materially improved, or a necessary project registry/profile change is made.
 
 1. Use the persistent external branch `project/<project-id>`; never create this branch in the application repository.
-2. Stage only intended playbook files. Never mix application source/test files into the playbook commit.
+2. Stage only intended playbook files (`lessons/needs-agent-review/<file>.md` and/or `projects/registry/<project-id>.json`). Never mix application source/test files into the playbook commit.
 3. Commit and push the project branch (`git push origin project/<project-id>`) automatically after deduplication, verification and privacy checks pass.
-4. **The user owns the entire Pull Request creation and merge process.** The agent must **NOT**:
-   - create a new Pull Request;
-   - update an existing Pull Request;
-   - request auto-merge;
-   - merge any Pull Request;
-   - push directly to `main`;
-   - attempt to bypass branch protection or review requirements.
-5. After the user manually merges a PR into `main`, fetch and synchronize the project branch with `origin/main` safely on subsequent turns.
+4. **App agents must NOT manually create/merge PRs or push directly to `main`.** Instead, GitHub Actions handles the automated lifecycle:
+   - `playbook-intake-automerge.yml` validates the branch via `scripts/validate_playbook.mjs`, opens/reuses a `needs-agent-review` PR to `main`, and auto-merges it when only safe intake/registry paths changed (`lessons/needs-agent-review/*.md`, `projects/registry/*.json`).
+   - `playbook-sync-project-branches.yml` automatically merges `main` back into every active `project/*` branch after every `main` update (both after intake auto-merge and after Agent Review promotion).
+5. If a branch touches files outside the safe intake allowlist (such as canonical `lessons/*.md` or rules), CI leaves the PR open for human or Playbook Review Agent review.
 6. If the lesson is duplicate and unchanged, do not create an empty commit or push.
 
 ## Playbook Git Push & Manual PR Ownership
@@ -237,3 +238,17 @@ After code-affecting work, report concisely:
 - optional related fixes awaiting approval.
 
 Never claim a lesson was applied if it was read after application investigation or implementation started. Never claim pre-investigation reads occurred unless the execution order in the tool trace explicitly proves it. Do not report PR creation, merge readiness, or merge status as completed. If the push fails, report the actual error and do not claim success.
+
+## 12. Playbook Review Agent protocol (promoting `Needs Agent Review`)
+
+When operating inside the `flutter-playbook` repository itself to review `lessons/needs-agent-review/` (triggered manually by the owner or via `/schedule`):
+
+1. Sync `main` with `origin/main` (`git fetch --all --prune && git merge --ff-only origin/main`).
+2. Read all pending `.md` files in `lessons/needs-agent-review/` (excluding `README.md`) and compare each against canonical `lessons/*.md`.
+3. For each pending file:
+   - Duplicate root cause + equivalent solution -> delete the pending intake file.
+   - Same root cause + materially better verified solution -> update the canonical lesson in `lessons/*.md` and delete the pending intake file.
+   - New confirmed root cause -> assign the next sequential ID in the target topic file (`STATE-###`, `UI-###`, `NET-###`, `NAV-###`), strip project-specific bleed (hardcoded fonts, brand colors, private endpoints, opaque internal rule numbers), ensure all 17 `LESSON_TEMPLATE.md` fields and `Related lessons` links are accurate, append to the target `lessons/*.md`, update `INDEX.md`, and delete the pending intake file.
+4. Run `node scripts/validate_playbook.mjs` and confirm `ERRORS=0`.
+5. Commit and push to `main` (or merge the review PR into `main` if branch protection requires a PR).
+6. Confirm GitHub Actions (`playbook-sync-project-branches.yml`) merges `main` back into all active `project/*` branches cleanly.

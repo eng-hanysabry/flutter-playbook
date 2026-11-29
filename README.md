@@ -20,7 +20,9 @@ The team member only describes the issue/task and asks naturally to investigate,
 - `.agents/rules/flutter-playbook-bootstrap.md`: always-on application integration and bootstrap logic. Replace the placeholder repository URL and install/mark it as always-on in the coding tool.
 - `GLOBAL_AGENT_RULES.md`: complete external agent workflow.
 - `INDEX.md`: progressive-disclosure routing index.
-- `lessons/`: four small initial topic files. A lesson can carry multiple categories/lifecycle tags but is stored once.
+- `lessons/`: four canonical topic files (`state-and-lifecycle.md`, `ui-and-widgets.md`, `network-and-api.md`, `navigation-and-platform.md`) plus `lessons/needs-agent-review/` for zero-conflict unreviewed intake from `project/*` branches.
+- `scripts/validate_playbook.mjs`: zero-dependency Node.js validator checking unique IDs, all 17 template fields, balanced code fences, valid registry JSON, secret hygiene, and safe intake diff allowlist.
+- `.github/workflows/`: automated validation (`playbook-validate.yml`), safe intake PR auto-merge to `main` (`playbook-intake-automerge.yml`), and automatic `main` → `project/*` back-sync (`playbook-sync-project-branches.yml`).
 - `projects/registry.json`: central remote-to-project identity map.
 - `projects/registry/`: one project registry record per project to reduce concurrent merge conflicts.
 - `LESSON_TEMPLATE.md`: consistent bug entry structure with concrete bad/good Dart examples and regression scenarios.
@@ -33,7 +35,7 @@ The team member only describes the issue/task and asks naturally to investigate,
 1. Create a central Git repository named `flutter-playbook`.
 2. Replace `git@github.com:YOUR-ORG/flutter-playbook.git` in `.agents/rules/flutter-playbook-bootstrap.md` with the real central repository URL.
 3. Push this package's contents to the central repository's `main` branch.
-4. Protect `main` and require the reviews/checks appropriate to your team's risk. Use merge-commit strategy when manually creating and merging PRs from persistent project branches.
+4. Enable GitHub Actions PR permissions once in **Settings → Actions → General → Workflow permissions**: enable **Read and write permissions** and **Allow GitHub Actions to create and approve pull requests**. Protect `main` as appropriate for your team's risk, using merge-commit strategy for persistent project branches.
 5. Add only `.agents/rules/flutter-playbook-bootstrap.md` to each application repository, or install its contents into the application's existing always-on `rules.md`/agent rule. This bootstrap file is the sole permitted application-repository integration. If zero tracked app files is required, install it in each developer's global user rules instead.
 
 ## Team member setup
