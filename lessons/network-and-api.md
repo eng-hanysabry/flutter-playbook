@@ -188,3 +188,54 @@ final match =
 - **Automated test:** `test/features/equipment_owner/add_equipment/presentation/pages/add_equipment_page_test.dart` (`flutter test test/features/equipment_owner/add_equipment/presentation/pages/add_equipment_page_test.dart`)
 - **Verification:** Verified on Flutter / Dart 3 — `00:02 +2: All tests passed!` and `dart analyze` reported `No issues found!`.
 - **Related lessons:** `[NET-001]`
+
+---
+
+## [NET-003] Handle no-internet errors inside Dio `InterceptorsWrapper.onError` so direct `dio.*` callers never leak raw `Failed host lookup` exceptions
+
+- **Scope:** Shared (`benaaamen-m`)
+- **Categories:** API/data, shared components, architecture/state, localization
+- **Lifecycle:** initial-load, refresh-reload, submit, offline-reconnect
+- **Technical areas / data flow:** `NetworkingService`, Dio `InterceptorsWrapper.onError`, `ConnectivityService`, `OfflineAwareWrapper`, `ActionAlert` deduplication
+- **Applies when:** Flutter 3.x / Dart 3.x apps using `dio` where feature data sources call `networkingService.dio.get/post(...)` directly alongside wrapper methods
+- **Symptom:** When the device has no internet or DNS fails, requests throw raw English Dio errors (`The connection errored: Failed host lookup: '...' This indicates an error which most likely cannot be solved by the library.`) into BLoCs/UI with no global offline banner or localized alert.
+- **Reproduction:** Disable internet/DNS and trigger a data source that calls `_networkingService.dio.get(ApiConfigurations.cities)` directly. `NetworkingService._handleDioError` is skipped because only wrapper methods (`_request`) call it.
+- **Root cause:** Connectivity error localization, `ConnectivityService` status synchronization, and global alert triggering only lived in wrapper-method `_handleDioError`, while `InterceptorsWrapper.onError` forwarded `DioExceptionType.connectionError` / `SocketException` untouched. Meanwhile `OfflineAwareWrapper` was not mounted in `AppWidget.builder`.
+- **Rule:** Intercept `DioExceptionType.connectionError`, `SocketException`, `Failed host lookup`, and timeout errors inside Dio's `InterceptorsWrapper.onError` to rewrite `dioError.message` to a localized user-facing string, sync `ConnectivityService`, and emit a cooldown-deduplicated global alert; mount `OfflineAwareWrapper` globally in `AppWidget.builder` with optional service lookups safely guarded.
+- **Bad pattern:**
+
+```dart
+// Wrapper handles connectionError, but direct dio.get() callers bypass it completely.
+Future<NetworkResponse<T>> _request<T>(...) async {
+  try {
+    final res = await _dio.request(...);
+    return _handleResponse(res, responseType);
+  } on DioException catch (e) {
+    return _handleDioError(e, responseType); // Never reached by _networkingService.dio.get(...)
+  }
+}
+```
+
+- **Good pattern:**
+
+```dart
+// Inside Dio InterceptorsWrapper.onError:
+if (isNoInternetError(dioError) || isTimeoutError(dioError)) {
+  final localizedMsg = resolveConnectionErrorMessage(dioError);
+  if (isNoInternetError(dioError)) {
+    _notifyConnectivityStatus(false);
+  }
+  _showDeduplicatedConnectionAlert(localizedMsg);
+  return handler.next(dioError.copyWith(message: localizedMsg));
+}
+```
+
+- **Why this solution is preferred:** Guarantees consistent, localized no-internet handling across every endpoint regardless of whether a data source uses wrapper methods or `dio.*` directly, keeps the global offline banner in sync on DNS/host-lookup failures, and prevents toast spam on parallel request failures.
+- **Exceptions / caveats:** Do not synthesize fake success responses on offline writes (`[NET-001]`); always propagate the rewritten `DioException` so BLoCs can transition cleanly to their error/retry states.
+- **Regression scenario:**
+  - **Given** a `NetworkingService` whose `dio.get('/api/v1/client/cities')` fails with `SocketException("Failed host lookup")`
+  - **When** the request executes
+  - **Then** the thrown `DioException.message` is rewritten to the localized offline message and never contains raw `Failed host lookup`
+- **Automated test:** `test/core/services/networking_no_internet_test.dart` (`flutter test test/core/services/networking_no_internet_test.dart`)
+- **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — `00:09 +44: All tests passed!` and `dart analyze lib test` reported `No issues found!`.
+- **Related lessons:** `[NET-001]`, `[STATE-003]`
