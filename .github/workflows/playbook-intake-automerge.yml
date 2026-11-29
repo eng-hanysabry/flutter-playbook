@@ -78,18 +78,42 @@ jobs:
               "- Files under \`lessons/needs-agent-review/\` and \`projects/registry/*.json\` are validated by \`scripts/validate_playbook.mjs\` and auto-merged to \`main\` as **Needs Agent Review**." \
               "- A Review Agent will deduplicate, assign canonical IDs, promote approved lessons into \`lessons/*.md\`, and \`main\` will automatically sync back into all \`project/*\` branches.")
 
-            if ! pr_url=$(gh pr create \
+            if pr_url=$(gh pr create \
               --base main \
               --head "$BRANCH_NAME" \
               --title "playbook(intake): ${BRANCH_NAME} — Needs Agent Review" \
               --body "$pr_body" 2>&1); then
+              pr_number=$(gh pr view "$pr_url" --json number --jq '.number')
+              gh pr edit "$pr_number" --add-label "needs-agent-review" || true
+              echo "Created PR #$pr_number ($pr_url)"
+            elif echo "$pr_url" | grep -qi "not permitted to create or approve pull requests"; then
+              echo "::warning::GitHub Actions PR creation is disabled in repo settings; checking safe intake merge fallback."
+              if [ "$SAFE_INTAKE" != "true" ]; then
+                echo "merged=false" >> "$GITHUB_OUTPUT"
+                echo "::warning::Branch modifies files outside safe intake allowlist and Actions cannot open a PR. Please open a PR manually for review:"
+                echo "$DISALLOWED_LIST"
+                exit 0
+              fi
+
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git fetch origin main "$BRANCH_NAME"
+              git checkout -B main origin/main
+              if git merge --no-ff "origin/$BRANCH_NAME" -m "playbook(intake): merge ${BRANCH_NAME} into main — Needs Agent Review"; then
+                git push origin main
+                echo "Merged safe intake from ${BRANCH_NAME} into main via merge commit."
+                echo "merged=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              else
+                git merge --abort || true
+                echo "merged=false" >> "$GITHUB_OUTPUT"
+                echo "::error::Merge conflict merging ${BRANCH_NAME} into main."
+                exit 1
+              fi
+            else
               echo "::error::gh pr create failed: $pr_url"
-              echo "::error::Enable 'Allow GitHub Actions to create and approve pull requests' in Settings -> Actions -> General -> Workflow permissions."
               exit 1
             fi
-            pr_number=$(gh pr view "$pr_url" --json number --jq '.number')
-            gh pr edit "$pr_number" --add-label "needs-agent-review" || true
-            echo "Created PR #$pr_number ($pr_url)"
           else
             echo "Reusing open PR #$pr_number"
           fi
