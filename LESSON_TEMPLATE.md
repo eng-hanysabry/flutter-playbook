@@ -1,3 +1,19 @@
+## Intake Submission Header (for `lessons/needs-agent-review/`)
+
+When submitting a new or improved lesson from a project branch (`project/<project-id>`), create a standalone file at `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` with this intake header instead of editing canonical `lessons/*.md` directly:
+
+```markdown
+## [PENDING] Short, specific lesson title
+
+- **Status:** NEEDS_AGENT_REVIEW
+- **Target topic:** lessons/state-and-lifecycle.md
+- **Action:** create
+```
+
+For an improvement to an existing canonical lesson, use `- **Action:** update (STATE-001)`. Include all 17 template fields below. The Review Agent assigns the next canonical ID (`STATE-###`, `UI-###`, `NET-###`, `NAV-###`) during promotion into `lessons/*.md`.
+
+---
+
 ## [ID] Short, specific lesson title
 
 - **Scope:** Shared / Project-specific (`project-id`)

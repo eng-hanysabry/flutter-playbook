@@ -39,7 +39,7 @@ For EVERY task involving Flutter/Dart application code (bug fixes, feature devel
 Before investigating, reading, or modifying application code, you MUST execute these steps in exact sequential order:
 1. **Verify project ID and external worktree:** Verify that the application's registered project ID matches and that the external Playbook worktree exists, is clean, and is on branch `project/<project-id>`.
 2. **Read foundation rules:** Read `GLOBAL_AGENT_RULES.md` and `INDEX.md` from the external worktree.
-3. **Search Playbook for related lessons:** Search the Playbook topic files (`lessons/`) for existing lessons related to the reported issue, including relevant concepts, symptoms, implementation mechanisms, architectural components, and previous bug patterns.
+3. **Search Playbook for related lessons:** Search the Playbook canonical topic files (`lessons/*.md`) and check `lessons/needs-agent-review/` for existing or pending lessons related to the reported issue, including relevant concepts, symptoms, implementation mechanisms, architectural components, and previous bug patterns.
 4. **Read all relevant lessons completely:** Read all identified relevant lessons completely from beginning to end (do not skim or read only titles/summaries). If a relevant lesson cannot be found or read, report that explicitly before proceeding.
 5. **Identify, combine & explain relevance (Visible Playbook Preflight):**
    - Identify which previous lessons apply (single or combined) and explain their relevance before inspecting or modifying application code.
@@ -68,7 +68,7 @@ Before investigating, reading, or modifying application code, you MUST execute t
 - **Deduplication:** Reuse existing lessons; do not create duplicate lessons or commits.
 - **Minimal Changes:** Implement only what is strictly necessary to satisfy the user's request.
 - **Approval Boundaries:** Never create, update, auto-merge, or merge Pull Requests (owned by user).
-- **External Git Only:** Commit and push only justified Playbook knowledge changes to `project/<project-id>`.
+- **External Git Only:** Write genuinely new or improved verified lessons as standalone intake files in `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` (never edit canonical `lessons/*.md` directly from an app branch) and commit/push only to `project/<project-id>`.
 - **Preflight failure:** If the Playbook worktree, required instructions, or relevant lessons cannot be located or read, stop before implementation and report the exact problem. Never claim the workflow was activated successfully unless the required pre-investigation reads succeeded.
 - **Scope control:** Always implement the smallest correct change that satisfies the user's request without unrelated refactoring. For non-engineering conversations, explanations, translations, and general questions that do not involve Flutter code changes or reviews, do not execute the engineering workflow.
 
@@ -76,9 +76,9 @@ Before investigating, reading, or modifying application code, you MUST execute t
 
 - All playbook Git operations use the external playbook clone/worktree. Never add lessons, scripts, submodules, worktrees, registry files or playbook Git remotes to the application repository.
 - The application fix and its executable regression tests remain in the application's existing repository and follow that repository's normal commit/push policy. Do not automatically push application code unless the developer's normal workflow explicitly authorizes it.
-- A genuine playbook knowledge change is committed and pushed automatically to `project/<project-id>`. The agent must not create or update Pull Requests, request auto-merge, or merge Pull Requests; PR creation and merging into `main` are owned by the user.
+- A genuine playbook knowledge change is written to `lessons/needs-agent-review/<project-id>-<YYYYMMDD-HHMM>-<short-slug>.md` (with `Status: NEEDS_AGENT_REVIEW`) and committed/pushed automatically to `project/<project-id>`. The app agent must not manually create/merge Pull Requests or push directly to `main`; GitHub Actions validates safe intake/registry PRs, auto-merges them to `main` as **Needs Agent Review**, and merges `main` back into all `project/*` branches (both after intake and after Playbook Agent Review promotion).
 - A duplicate lesson creates no duplicate file, commit, or push. No knowledge change means no playbook Git write.
-- Never bypass branch protection, reviews, checks or merge queues. Never use `--admin`, force-push, reset/clean away user work, or push directly to `main`. After a verified push, state: "Playbook changes have been pushed to `project/<project-id>`. PR creation and merging are intentionally left to the user."
+- Never bypass branch protection, reviews, checks or merge queues. Never use `--admin`, force-push, reset/clean away user work, or push directly to `main`. After a verified push, state: "Playbook changes have been pushed to `project/<project-id>` (`lessons/needs-agent-review/`). GitHub Actions will validate and auto-merge safe intake to `main` for Agent Review and sync `main` back to project branches."
 - Do not apply unrelated application fixes without first showing their exact locations, rationale, benefits and risks and asking for approval.
 
 ## D. No extra prompt
