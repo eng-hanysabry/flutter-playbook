@@ -30,12 +30,12 @@ For every Flutter engineering task, before investigating, reading, or modifying 
 - **Cross-feature behavioral consistency:** Different features may use different state-management architectures, but when implementing the same business operation, they must satisfy the same expected business behavior without forcing identical architecture. See `GLOBAL_AGENT_RULES.md` Section 4.
 - **Prioritized scenario coverage:** Test selection must prioritize scenarios relevant to failure and regression risk (rapid repeated actions, out-of-order responses, boundary values, state clobbering, cross-feature parity). See `GLOBAL_AGENT_RULES.md` Section 6.
 
-| Work area / category | Read | Includes |
-|---|---|---|
-| State management, Cubit, BLoC, Riverpod, Provider, async state, controllers, streams, disposal | `lessons/state-and-lifecycle.md` | emit after close, stale async results, request overlap, controller disposal, subscriptions |
-| Screens, widgets, forms, responsive layout, themes, ScreenUtil, accessibility, keyboard/scroll behavior | `lessons/ui-and-widgets.md` | overflow, text scaling, context usage, rebuilds, shared widget behavior, validation UX |
-| REST/GraphQL, Dio, repositories, DTO/entity mapping, pagination, search, cache, retry, auth refresh | `lessons/network-and-api.md` | duplicate requests, pagination race, token refresh, stale cache, serialization and error mapping |
-| Navigation, deep links, app lifecycle, notifications, maps/location, uploads, native Android/iOS, build/release | `lessons/navigation-and-platform.md` | route disposal, async context, permissions, plugin lifecycle, Podfile/Gradle and platform differences |
+| Work area / category | Read | Includes | Current IDs |
+|---|---|---|---|
+| State management, Cubit, BLoC, Riverpod, Provider, `flutter_modular` DI, async state, controllers, streams, disposal, role switching | `lessons/state-and-lifecycle.md` | optimistic counters, `copyWith` zero reset, `Modular.get` child DI, error alert spam, same-mode role switch isolation, emit after close, stale async results | `STATE-001` – `STATE-004` |
+| Screens, widgets, forms, responsive layout, themes, ScreenUtil, RTL/localization, typography, HTML/WebView, accessibility, shared components | `lessons/ui-and-widgets.md` | `VoidCallback` tear-off bug, scaffold ambient layers, disabled product variants, WebView Base64 images, schedule sorting/chips, persistent upload slots, zero-rating analytics, CMS HTML/FAQ height, Arabic descender clipping | `UI-001` – `UI-010` |
+| REST/GraphQL, Dio, repositories, DTO/entity mapping, pagination, search, cache, retry, offline handling, auth refresh | `lessons/network-and-api.md` | transaction direction polarity, covariant `List<Model>` / `firstWhere` `TypeError`, global Dio no-internet interceptor, synthetic offline write fallbacks & cache invalidation | `NET-001` – `NET-004` |
+| Navigation, `flutter_modular` routes, deep links, app lifecycle, notifications, maps/location, uploads, native Android/iOS, build/release | `lessons/navigation-and-platform.md` | Modular `r.child` trailing slash, route disposal, async context, permissions, plugin lifecycle, Podfile/Gradle and platform differences | `NAV-001` |
 
 ## Deduplication (mandatory)
 
@@ -43,7 +43,7 @@ Compare confirmed root cause, trigger/reproduction conditions, affected lifecycl
 
 - Same root cause + materially same solution: reuse; no duplicate lesson, commit, or push.
 - Same root cause + better verified solution: improve the existing canonical lesson once.
-- Same symptom + different confirmed root cause: create a separate linked lesson.
+- Same symptom + different confirmed cause: create a separate linked lesson.
 - Same general issue + unique non-sensitive project context: retain one general lesson and add only unique project notes.
 - Unclear cause or unverified fix: keep as a candidate; do not publish as an approved rule.
 - Multiple solutions valid for different SDK/platform/architecture conditions: preserve explicit variants.
@@ -54,9 +54,10 @@ Compare confirmed root cause, trigger/reproduction conditions, affected lifecycl
 - Project-specific notes describe only unique, non-sensitive API or architecture context.
 - Project branches are contribution lanes, not access-control boundaries. Anything merged to `main` is visible to all repository readers. Do not store secrets, customer data, private endpoints or confidential business rules.
 
-## Project branches
+## Project branches & ID allocation
 
-Use one persistent external branch per registered application: `project/<project-id>`. This branch belongs to `flutter-playbook`, never to the application repository.
+- Use one persistent external branch per registered application: `project/<project-id>`. This branch belongs to `flutter-playbook`, never to the application repository.
+- Before assigning a new lesson ID, sync with `origin/main` and choose the next unused sequential ID in the target topic file (`STATE-###`, `UI-###`, `NET-###`, `NAV-###`). When merging concurrent project branches into `main`, renumber any colliding IDs and update all `Related lessons` cross-references so every lesson ID remains globally unique.
 
 ## Suggested classification tags
 

@@ -7,8 +7,8 @@ Add verified lessons about screens, widgets, forms, responsive layout, themes, S
 ## [UI-001] Never wrap a function tear-off inside a VoidCallback arrow closure without invoking it
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Navigation, Event callbacks
-- **Lifecycle:** User interaction, Event dispatch, Route navigation
+- **Categories:** shared components, navigation
+- **Lifecycle:** navigation-dispose
 - **Technical areas / data flow:** Widget callbacks (`VoidCallback` / `void Function()`), static/helper navigation handlers, Dart function tear-offs
 - **Applies when:** Dart 3.x / Flutter 3.x whenever wiring a zero-argument method or static helper to a `VoidCallback?` (`void Function()?`) widget property
 - **Symptom:** Tapping an interactive header/button widget plays the InkWell ripple animation, but silently performs no action or route transition and throws no error.
@@ -50,14 +50,14 @@ AppHeader(
 ## [UI-002] Disable ambient scaffold background layers when using top App Bar gradients and unify header widgets across domain screens
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, AppScaffold, Responsive UI, Design tokens, Shared components
-- **Lifecycle:** Initial-load, Screen build
+- **Categories:** responsive UI, shared components
+- **Lifecycle:** initial-load
 - **Technical areas / data flow:** `AppScaffold`, `FourEllipsesLayer`, `MainAppHeader`, `PreferredSizeWidget`
-- **Applies when:** Flutter 3.x / Dart 3.x with design system scaffolds supporting ambient body background layers (`FourEllipsesLayer` / background image) and pinned App Bar gradients
+- **Applies when:** Flutter 3.x / Dart 3.x with design system scaffolds supporting ambient body background layers (e.g. `FourEllipsesLayer` / background image) and pinned App Bar gradients
 - **Symptom:** Unintended background image or blurred colored blobs bleed through the body of screens where the header gradient is already handled, and domain tab screens display mismatched header icon sizing, brand logo aspect ratios, or divider styles.
 - **Reproduction:** Mount an `AppScaffold` with `showAppBarGradient: true` without explicitly disabling default ambient body layers (`showFourEllipses: false`), and create separate ad-hoc header widgets instead of reusing `MainAppHeader`.
 - **Root cause:** `AppScaffold` defaulted `showFourEllipses` to `true`, causing blurred ellipse layers to render behind the entire body surface. Simultaneously, `ProviderHomeHeaderWidget` maintained custom dimensions (`140.w` logo width, custom icon buttons, plain divider) divergent from `MainAppHeader` (`48.w` logo width, design token divider, standardized touch targets).
-- **Rule:** When an `AppScaffold` uses a top App Bar gradient, explicitly disable ambient body layers (`showFourEllipses: false, backgroundColor: context.appColors.white`), and implement domain screen headers by delegating to or rendering `MainAppHeader`.
+- **Rule:** When a scaffold uses a top App Bar gradient, explicitly disable default ambient body layers (e.g. `showFourEllipses: false` with the project's clean surface background), and implement domain screen headers by delegating to the project's single shared header widget rather than ad-hoc duplicates.
 - **Bad pattern:**
 
 ```dart
@@ -105,74 +105,93 @@ AppScaffold(
 
 ---
 
-## [UI-003] Never combine tight explicit vertical padding with fixed height on buttons displaying localized text with descenders
+## [UI-003] Never filter out unavailable product variants at DTO parsing or presentation layers; display with disabled styling and guard selection
 
-- **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Responsive UI, Localization, Typography
-- **Lifecycle:** User interaction, Screen build, Localization
-- **Technical areas / data flow:** Button widgets (`Container`, `AppButton`, `CustomText`), font metrics (`Noto Sans Arabic`), vertical alignment and clipping
-- **Applies when:** Flutter 3.x / Dart 3.x with fixed-height button containers (`height: 46.h` / `48.h`) displaying non-Latin or Arabic typography with glyphs extending below baseline (`تسجيل الخروج`)
-- **Symptom:** The bottom portion of Arabic letters with bottom descenders (such as `ج` in `الخروج` or `ر`) is visibly clipped off at the bottom border of the button.
-- **Reproduction:** Set a fixed button container height (`height: 46.h`), add explicit vertical padding (`padding: EdgeInsets.symmetric(vertical: 12.h, horizontal: 20.w)`), and render Arabic text with rigid line height (`height: 20 / 14`). The available inner height becomes `46 - 24 = 22.h`, clipping bottom glyph descenders.
-- **Root cause:** Combining a rigid container `height` with explicit `vertical` padding severely constrains the inner vertical layout space (`inner_height = height - (2 * vertical_padding)`). Because Arabic font metrics in `Noto Sans Arabic` allocate additional descent space for letters like `ج`, `ح`, `خ`, `ع`, `غ`, `ر`, `ز`, the text overflows the inner bounds and clips at the container edge.
-- **Rule:** On fixed-height action buttons, omit explicit vertical padding (or use `EdgeInsets.symmetric(horizontal: ...)`) and center the text with `alignment: Alignment.center` within an adequate height (`48.h`), allowing the text widget to use the full container vertical span without descender clipping.
+- **Scope:** Shared (`panda-m`)
+- **Categories:** API/data, detail views, shared components
+- **Lifecycle:** initial-load
+- **Technical areas / data flow:** `ProductVariantModel.fromJson`, `VariantsWidget`, `_VariantOptionRow`, `VariantController`
+- **Applies when:** Flutter 3.x / Dart 3.x with product variant models having option availability flags (`is_available`)
+- **Symptom:** Unavailable options (e.g. sizes or meal volumes out of stock) vanish completely from the UI instead of rendering in a disabled, unselectable state with disabled typography tokens.
+- **Reproduction:** Parse an API response containing variant options with `"is_available": false` when `ProductVariantModel.fromJson` or UI widget build methods filter options via `.where((o) => o.isAvailable)`.
+- **Root cause:** Pre-filtering options at the DTO deserialization level (`.where((o) => o.isAvailable)` in `fromJson`) or at UI list rendering stripped unavailable items before the presentation layer could inspect or render them in an inactive state.
+- **Rule:** Retain all options during model deserialization and pass them to UI widgets. In the UI, render unavailable options with the project's disabled text styling, set interaction handlers (`InkWell.onTap`, `Radio.onChanged`) to `null`, and constrain auto-default selection to available options only.
 - **Bad pattern:**
 
 ```dart
-Container(
-  width: double.infinity,
-  height: 46.h,
-  // BUG: 12.h * 2 leaves only 22.h for 14.sp Arabic text with descenders, clipping the bottom.
-  padding: EdgeInsets.symmetric(vertical: 12.h, horizontal: 20.w),
-  alignment: Alignment.center,
-  child: CustomText(
-    'profile.logout'.tr(), // "تسجيل الخروج"
-    fontSize: 14.sp,
-    height: 20 / 14,
-  ),
-)
+// DTO parsing stripping unavailable items prematurely
+factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
+  return ProductVariantModel(
+    name: json['name'] ?? '',
+    isColor: _toBool(json['is_color']),
+    options: (json['options'] as List?)
+        ?.map((e) => VariantOptionModel.fromJson(e))
+        .where((o) => o.isAvailable) // BUG: strips unavailable options from model
+        .toList() ?? [],
+  );
+}
+
+// UI hiding unavailable options
+final availableOptions = group.options.where((o) => o.isAvailable).toList();
 ```
 
 - **Good pattern:**
 
 ```dart
-Container(
-  width: double.infinity,
-  height: 48.h,
-  // Omit vertical padding; let alignment: Alignment.center use the full 48.h span.
-  padding: EdgeInsets.symmetric(horizontal: 20.w),
-  alignment: Alignment.center,
-  child: CustomText(
-    'profile.logout'.tr(),
-    fontSize: 14.sp,
-    fontWeight: FontWeight.w700,
+// DTO parses all options, preserving isAvailable
+options: (json['options'] as List?)
+    ?.map((e) => VariantOptionModel.fromJson(e))
+    .toList() ?? [],
+
+// UI renders all options, styling and disabling unavailable ones
+final isAvailable = option.isAvailable;
+final disabledColor = context.appColors.gray.c40;
+
+InkWell(
+  onTap: isAvailable ? onTap : null,
+  child: Row(
+    children: [
+      Radio<String>(
+        value: option.id.toString(),
+        groupValue: groupValue,
+        onChanged: isAvailable ? (_) => onTap() : null,
+      ),
+      Expanded(
+        child: Text(
+          option.name,
+          style: baseStyle?.copyWith(
+            color: isAvailable ? null : disabledColor,
+          ),
+        ),
+      ),
+    ],
   ),
-)
+);
 ```
 
-- **Why this solution is preferred:** Centers text cleanly without clipping descenders or diacritics across varying localized strings and ScreenUtil scaling factors.
-- **Exceptions / caveats:** When a button's height is determined dynamically by its content (no fixed `height:`), symmetric vertical padding is appropriate and necessary.
+- **Why this solution is preferred:** Users can see all offered choices while immediately recognizing out-of-stock options through disabled styling, and state controllers prevent invalid selection.
+- **Exceptions / caveats:** If a product category or business requirement strictly dictates hiding deprecated or deleted variants completely, ensure the backend suppresses them rather than client-side availability flags confusing stock availability with catalog visibility.
 - **Regression scenario:**
-  - **Given** Client Profile and Provider Profile screens with dangerous action logout buttons
-  - **When** the page renders in Arabic
-  - **Then** the text "تسجيل الخروج" must render with full descenders visible and zero bottom border clipping
-- **Automated test:** `test/features/provider/profile/presentation/pages/profile_details_page_test.dart` (`flutter test test/features/provider/profile/presentation/pages/profile_details_page_test.dart`)
-- **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all profile tests passed cleanly.
-- **Related lessons:** `[UI-002]`
+  - **Given** a dish or product with 1 available option ("كبير") and 2 unavailable options ("وسط", "صغير")
+  - **When** the variant section renders
+  - **Then** all 3 options must be present in the UI, unavailable options must have `onTap: null` and `onChanged: null` with disabled color styling, and default selection must only pick "كبير"
+- **Automated test:** `packages/services/resturant_home/test/restaurant_dish_variant_availability_test.dart` (`flutter test packages/services/resturant_home/test/restaurant_dish_variant_availability_test.dart`)
+- **Verification:** Verified on Flutter 3.32+ / Dart 3.8+ — `00:01 +4: All tests passed!`
+- **Related lessons:** `[STATE-001]`
 
 ---
 
 ## [UI-004] Render binary image API responses in WebView using in-memory Base64 HTML strings instead of direct loadRequest URLs
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Web views, Media, REST/Dio
-- **Lifecycle:** User interaction, Initial-load, Async fetch
+- **Categories:** media, API/data, shared components
+- **Lifecycle:** initial-load
 - **Technical areas / data flow:** `webview_flutter` (`WebViewController`), binary response streams, Base64 data URLs, HTML rendering
 - **Applies when:** Flutter 3.x / Dart 3.x using `webview_flutter` to preview images or files retrieved from authenticated REST endpoints returning binary byte streams (`Content-Type: image/jpeg`, `application/octet-stream`)
 - **Symptom:** Opening a document preview dialog displays an indefinite loading spinner while the console logs raw response bytes (`147, 92, 22, 88...`), and the WebView never displays the image or invokes `onPageFinished`.
 - **Reproduction:** Call `WebViewController.loadRequest(uri, headers: ...)` directly with an API endpoint that returns a binary stream (or attachment headers). Android WebView treats the response as an unhandled download rather than a renderable HTML document, hanging navigation indefinitely.
 - **Root cause:** Android's internal WebView engine does not automatically render arbitrary raw binary byte streams received from HTTP GET requests without a standard HTML wrapper or native mime handling. Because navigation never completes as a web page, `onPageFinished` is never triggered and the UI loading indicator spins forever.
-- **Rule:** Retrieve the binary bytes via clean architecture (BLoC / use case with authenticated client), convert the byte buffer to a Base64 data URL embedded in an HTML `<img>` template with responsive CSS and pinch-to-zoom viewport meta tags, and render it using `WebViewController.loadHtmlString(...)`.
+- **Rule:** When previewing binary images inside a WebView, retrieve the bytes via the authenticated data layer (BLoC/use case), embed the Base64 data URL inside a responsive HTML `<img>` template with pinch-to-zoom viewport meta tags, and render via `WebViewController.loadHtmlString(...)`.
 - **Bad pattern:**
 
 ```dart
@@ -198,22 +217,24 @@ _isLoadingNotifier.value = false;
 ```
 
 - **Why this solution is preferred:** Guarantees instantaneous, 100% reliable rendering on both Android and iOS WebView, provides pinch-to-zoom accessibility, prevents download dialogs or external app opening when the user merely wants a quick preview, and eliminates infinite loading states.
-- **Exceptions / caveats:** For multi-page PDF documents on Android (where WebView does not natively render PDFs without PDF.js or Google Docs viewer), pass the file to a dedicated PDF viewer widget or fallback to `loadFile` / platform view.
+- **Exceptions / caveats:**
+  - If the screen only previews standalone images and does not need a unified HTML/WebView container, prefer native Flutter `InteractiveViewer(child: Image.memory(bytes))` to avoid Base64 memory overhead on very large images.
+  - For multi-page PDF documents on Android (where WebView does not natively render PDFs without PDF.js or a viewer), pass the file to a dedicated PDF viewer widget or fallback to `loadFile` / platform view.
 - **Regression scenario:**
   - **Given** a provider document returned from an API endpoint as raw binary image bytes
   - **When** the user taps the "معاينة" (Preview) action on the document tile
   - **Then** the image must render immediately inside the preview dialog WebView with zero external app opening, no download notification, and the loading indicator dismissed promptly
 - **Automated test:** `test/features/provider/profile/presentation/bloc/profile_details_bloc_test.dart` and `test/features/provider/profile/presentation/pages/profile_details_page_test.dart` (`flutter test test/features/provider/profile/`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 19 profile tests passed cleanly.
-- **Related lessons:** `[UI-003]`
+- **Related lessons:** `[UI-008]`
 
 ---
 
 ## [UI-005] Sort and format localized working day schedules with unclipped flex banner rows
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Localization, Responsive UI, Typography
-- **Lifecycle:** Initial-load, Screen build, Localization
+- **Categories:** responsive UI, profile/settings, shared components
+- **Lifecycle:** initial-load, localization
 - **Technical areas / data flow:** `ProviderWorkingScheduleCard`, day normalization, canonical week ordering (Saturday to Friday), consecutive range collapsing, flex rows
 - **Applies when:** Flutter 3.x / Dart 3.x displaying localized working schedule banners containing both variable-length day lists and formatted time period strings
 - **Symptom:** In summary schedule banners, hours text is truncated with ellipsis (`08:00 صباحًا — 05...`), and day lists appear unsorted or separated by plain dashes instead of canonical ranges or locale-appropriate commas (`، ` in Arabic, `, ` in English).
@@ -240,7 +261,10 @@ Row(
 final sortedOrders = ProviderScheduleFormatter.getSortedDayOrders(workingDays);
 
 // 2. Collapse continuous sequences into range (Sat - Mon) or join with localized comma
-final daysStr = ProviderScheduleFormatter.formatGroupedDays(sortedOrders, languageCode: locale.languageCode);
+final daysStr = ProviderScheduleFormatter.formatGroupedDays(
+  sortedOrders,
+  languageCode: locale.languageCode,
+);
 
 // 3. Format hours without clipping
 Row(
@@ -253,22 +277,22 @@ Row(
 ```
 
 - **Why this solution is preferred:** Guarantees predictable, professional RTL/LTR day order, produces readable day ranges (e.g. "السبت - الإثنين") or comma lists ("السبت، الإثنين، الأربعاء"), and ensures time periods are never truncated.
-- **Exceptions / caveats:** In individual child rows where width is constrained, use `Expanded` on the day label and natural sizing on the trailing clock icon/time row.
+- **Exceptions / caveats:** In individual child rows where width is constrained, use `Expanded` on the day label and natural sizing on the trailing clock icon/time row. On very narrow viewports or high accessibility text scaling (`MediaQuery.textScaler`), allow `Wrap` fallback if the natural-width hours text cannot fit beside the day summary.
 - **Regression scenario:**
   - **Given** working schedule data with continuous and non-continuous days
   - **When** the profile schedule card renders in Arabic or English
   - **Then** consecutive days must collapse into a dash range ("السبت - الإثنين"), non-consecutive days must display localized commas ("السبت، الإثنين، الأربعاء"), days must be ordered Saturday to Friday, and hours must display full unclipped text
 - **Automated test:** `test/features/provider/profile/presentation/widgets/provider_schedule_formatter_test.dart` and `test/features/provider/profile/presentation/pages/profile_details_page_test.dart` (`flutter test test/features/provider/profile/`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 31 tests passed cleanly.
-- **Related lessons:** `[UI-003]`, `[UI-004]`
+- **Related lessons:** `[UI-009]`, `[UI-010]`
 
 ---
 
 ## [UI-006] Preserve persistent document upload slots on deletion during edit flows with register-matching validation
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Forms, Profile/Settings, Validation UX, Shared components
-- **Lifecycle:** Update-save, Delete, Submit, Screen build
+- **Categories:** forms, profile/settings, shared components
+- **Lifecycle:** update-save, delete, submit
 - **Technical areas / data flow:** Document management, slot-based UI state (`ProfileEditDocumentSlot`), multipart uploads, client-side validation toasts
 - **Applies when:** Flutter 3.x / Dart 3.x applications with edit flows for professional profiles or documents where mandatory verification attachments can be replaced
 - **Symptom:** In profile edit forms, deleting an existing attachment removes the entire widget tile from the tree, shrinking or hiding the card and leaving the user with no UI placeholder to upload a replacement document, while allowing form submission without mandatory documents.
@@ -276,6 +300,7 @@ Row(
 - **Root cause:** Treating editable document attachments as an ephemeral list of existing items rather than a fixed set of required category slots (`certificate`, `health_certificate`, `commercial_front`, `commercial_back`, `activity_license`). When an existing document was deleted, the slot was erased from the UI rather than transitioning to an empty upload placeholder.
 - **Rule:** Model documents in edit flows as category-bound slots (`ProfileEditDocumentSlot`) tracking original document, deletion flag, and replacement file. When an attachment is deleted, retain its position in the UI and render the empty upload placeholder card (with dashed border, category title, and file picker) matching the registration step. Block form save and alert the user with localized error toasts if any required document slot is missing an attachment.
 - **Bad pattern:**
+
 ```dart
 // BUG: Removing the document erases the slot from the UI and allows saving without required doc
 void _onRemoveDocument(String docId) {
@@ -283,7 +308,9 @@ void _onRemoveDocument(String docId) {
     ..removeWhere((doc) => doc.id == docId);
 }
 ```
+
 - **Good pattern:**
+
 ```dart
 // Slot remains in place as replacement upload placeholder
 void _onRemoveDocument(String slotId) {
@@ -299,6 +326,7 @@ if (missingSlot != null) {
   return;
 }
 ```
+
 - **Why this solution is preferred:** Maintains a clear, persistent visual affordance for the user to upload replacement documents without navigating away, guarantees that required verification documents are never accidentally bypassed on profile update, and mirrors the exact UX and error messages of the registration wizard.
 - **Exceptions / caveats:** Optional document types (if configured by backend metadata) should allow empty states; required document types must strictly block form submission when empty.
 - **Regression scenario:**
@@ -307,23 +335,23 @@ if (missingSlot != null) {
   - **Then** the card must not disappear; it must transition to the empty upload card placeholder, and tapping save must show an error alert ("يرجى رفع الشهادة المهنية") until a replacement file is picked
 - **Automated test:** `test/features/provider/profile/presentation/pages/profile_edit_page_test.dart` (`flutter test test/features/provider/profile/presentation/pages/profile_edit_page_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 42 tests passed cleanly.
-- **Related lessons:** `[UI-003]`, `[UI-005]`
-
+- **Related lessons:** `[UI-009]`
 
 ---
 
 ## [UI-007] Display normalized 1-5 rating distribution rows on zero-rating analytics states instead of hiding cards, with unified subtle surface shadows
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Dashboards, Responsive UI, RTL & Localization, Shared components
-- **Lifecycle:** Initial-load, Screen build, Empty states
+- **Categories:** dashboards, responsive UI, shared components
+- **Lifecycle:** initial-load, localization
 - **Technical areas / data flow:** Ratings breakdown card, rating summary header, empty state management, BoxShadow elevation consistency, RTL row directionality
 - **Applies when:** Flutter 3.x / Dart 3.x applications presenting user/provider performance metrics, rating distributions, or customer reviews lists
 - **Symptom:** When an entity has zero ratings, the entire ratings breakdown component or the full ratings page is hidden behind an empty-state illustration (`AppEmptyState`), hiding the expected dashboard UI structure. In addition, cards across related screens (e.g. statistics vs. ratings) display inconsistent elevation or missing shadows, and RTL progress bars invert the position of the star label and linear indicators.
 - **Reproduction:** Return null or an empty distribution array `[]` from the repository, causing `ProviderRatingsContentWidget` to return `AppEmptyState`, or mapping over an empty `distribution` list producing 0 indicator rows, leaving the user with an empty screen rather than the structured 5-star dashboard breakdown.
 - **Root cause:** Relying directly on raw API distribution arrays (`distribution.map(...)`) without normalization, and triggering full-screen empty state guards when metric counts are zero instead of rendering the standard zero-state metrics card.
-- **Rule:** Always normalize star distributions to exactly 5 rows (stars 5 down to 1) using `List.generate(5, ...)` with a fallback percentage of `0.0` when zero ratings exist. Keep the card and header visible on the screen so the user sees the expected UI structure. Apply the unified brand elevation `BoxShadow(color: context.appColors.primary.c100.withValues(alpha: 0.04), blurRadius: 10.r, offset: Offset(0, 4.h))` consistently across all metric and review cards. In RTL Arabic layouts, place leading elements (overall score, star number & icon) at `children[0]` (physical RIGHT) and trailing elements (progress bars, rating pills) at `children[last]` (physical LEFT).
+- **Rule:** Always normalize star distributions to exactly 5 rows (stars 5 down to 1) using `List.generate(5, ...)` with a fallback percentage of `0.0` when zero ratings exist. Keep the summary card and header visible on the screen so the user sees the expected UI structure, reuse the project's unified card shadow/elevation token consistently across sibling metric and review cards, and place leading elements (score, star label) before trailing elements (progress bar, pill) so Flutter's RTL `Directionality` lays them out naturally.
 - **Bad pattern:**
+
 ```dart
 // BUG: Hides entire screen behind empty state when ratings are null or 0
 if (ratings == null) {
@@ -335,7 +363,9 @@ Column(
   children: distribution.map((item) => ...).toList(),
 )
 ```
+
 - **Good pattern:**
+
 ```dart
 // Normalize to 5 rows (5 down to 1) with 0.0 fallback
 final rows = List.generate(5, (index) {
@@ -346,7 +376,7 @@ final rows = List.generate(5, (index) {
       : RatingDistributionEntity(stars: star, percentage: 0.0);
 });
 
-// Render ratings card with unified brand shadow and persistent UI structure
+// Render ratings card with unified project shadow token and persistent UI structure
 Container(
   decoration: BoxDecoration(
     color: context.appColors.white,
@@ -363,84 +393,56 @@ Container(
       ),
     ],
   ),
-  child: ...
+  child: ...,
 )
 ```
+
 - **Why this solution is preferred:** Preserves predictable dashboard and reviews screen layouts regardless of new-user vs. established-user status, eliminates layout jarring when receiving a first review, aligns RTL reading direction correctly, and creates visual harmony through unified card shadows.
-- **Exceptions / caveats:** For child list collections (such as actual user review comments), show a localized empty notice (`provider_statistics.no_reviews_yet`) beneath the persistent summary card rather than hiding the entire page.
+- **Exceptions / caveats:** For child list collections (such as actual user review comments), show a localized empty notice (`provider_statistics.no_reviews_yet`) beneath the persistent summary card rather than hiding the entire page. Use each project's own design-system shadow/color tokens rather than hardcoding another project's palette.
 - **Regression scenario:**
   - **Given** a service provider with zero reviews and zero ratings
   - **When** the provider navigates to the ratings page (`/provider_statistics/ratings`)
   - **Then** the page must NOT hide behind `AppEmptyState`; it must display the summary card with 0.0 average and 5 visible star distribution rows (5 to 1) at 0% with consistent card shadows, followed by the empty reviews notice
 - **Automated test:** `test/features/provider/statistics/presentation/pages/ratings_page_test.dart` (`flutter test test/features/provider/statistics/presentation/pages/ratings_page_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 16 statistics and ratings tests passed cleanly with 0 analyzer issues.
-- **Related lessons:** `[UI-003]`, `[UI-004]`, `[UI-005]`
-
+- **Related lessons:** None
 
 ---
 
 ## [UI-008] Parsing CMS multilingual pseudo-tags and enforcing design token collapsed tile heights on ExpansionTile
 
 - **Scope:** Shared (`benaaamen-m`)
-- **Categories:** UI and widgets, Shared components, RTL & Localization, Responsive UI, API/data
-- **Lifecycle:** Initial-load, Screen build, Localization
+- **Categories:** shared components, responsive UI, API/data
+- **Lifecycle:** initial-load, localization
 - **Technical areas / data flow:** CMS content rendering, `flutter_widget_from_html_core` (`HtmlWidget`), `ExpansionTile`, `minTileHeight`, `BoxConstraints`, regex multilingual extraction
-- **Applies when:** Flutter 3.x / Dart 3.x applications consuming CMS or admin-panel rich text APIs containing embedded language tags (e.g. `<p>&lt;ar&gt;</p>...<p>&lt;/ar&gt;</p><p>&lt;cs-CZ&gt;</p>...`) and rendering accordion FAQ lists matching Figma design tokens.
+- **Applies when:** Flutter 3.x / Dart 3.x applications consuming CMS or admin-panel rich text APIs containing embedded language tags (e.g. `<p>&lt;ar&gt;</p>...<p>&lt;/ar&gt;</p><p>&lt;cs-CZ&gt;</p>...`) and rendering accordion FAQ lists matching design-token collapsed heights.
 - **Symptom:**
   1. Static pages (e.g., Contact Us, About, Terms) display a massive dump of unparsed foreign language blocks and raw metadata tags (`<ar>`, `</ar>`, `<cs-CZ>`, `&lt;ar&gt;`) as plain text on the screen instead of clean native HTML in the user's selected language.
-  2. Accordion FAQ tiles expand or shrink to arbitrary heights dictated by default `ListTile` vertical padding instead of strictly matching the design token specification (e.g., `62.h`).
+  2. Accordion FAQ tiles expand or shrink to arbitrary heights dictated by default `ListTile` vertical padding instead of matching the design token specification (e.g., `62.h`).
 - **Reproduction:**
-  1. Query a static page endpoint (e.g. `GET api/v1/client/pages/contact`) returning multilingual body HTML with `<p>&lt;ar&gt;</p>...<p>&lt;/ar&gt;</p><p>&lt;cs-CZ&gt;</p>...`.
-  2. Pass the raw string directly to `HtmlWidget(html)`. The widget renders all language blocks sequentially and renders the tags as literal text.
-  3. Render an `ExpansionTile` with `tilePadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h)` without `minTileHeight`. The tile measures outside the Figma spec height.
+  1. Query a static page endpoint (e.g. `GET /api/v1/pages/<slug>`) returning multilingual body HTML with `<p>&lt;ar&gt;</p>...<p>&lt;/ar&gt;</p><p>&lt;cs-CZ&gt;</p>...`.
+  2. Pass the raw string directly to `HtmlWidget(html)`. The widget renders all language blocks sequentially and displays the pseudo-tags as literal text.
+  3. Render an `ExpansionTile` with `tilePadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h)` without `minTileHeight`. The tile measures outside the design-spec height.
 - **Root cause:**
   1. The backend stores localized translations inside pseudo-tags (`<ar>`, `<en>`, `<cs-CZ>`) that are escaped by rich text editors (`&lt;ar&gt;`). Because `<ar>` is not a standard HTML element, HTML parsers treat it and all foreign language blocks as visible text nodes.
-  2. In Flutter `ExpansionTile`, the header is built upon `ListTile` which defaults to `minTileHeight: 56.0` and applies internal vertical padding unless explicitly overridden with `minTileHeight: 62.h` and constrained.
+  2. In Flutter `ExpansionTile`, the header is built upon `ListTile`, which defaults to `minTileHeight: 56.0` and applies internal vertical padding unless explicitly overridden with `minTileHeight` and constrained.
 - **Rule:**
-  1. Always parse and extract the target locale block using a dedicated parser (`HtmlContentParser.parse(html, languageCode: code)`), strip foreign language pseudo-tags while strictly preserving standard HTML elements (`(?!li|ul|ol|tr|td|th|hr|br|em|h[1-6]|b|p|a|i\b)`), and decode entity-escaped HTML tags (`&lt;` -> `<`) so `HtmlWidget` renders authentic native HTML.
-  2. Enforce strict accordion card heights using `minTileHeight: 62.h`, zero out vertical tile padding (`tilePadding: EdgeInsets.symmetric(horizontal: 16.w)`), and wrap in `Container(constraints: BoxConstraints(minHeight: 62.h))`.
+  1. Always parse and extract the target locale block using a dedicated parser (`HtmlContentParser.parse(html, languageCode: code)`), strip foreign language pseudo-tags while strictly preserving standard HTML elements (`(?!li|ul|ol|tr|td|th|hr|br|em|h[1-6]|b|p|a|i\b)`), and decode entity-escaped HTML tags (`&lt;` -> `<`) so `HtmlWidget` renders authentic native HTML using the project's theme typography.
+  2. Enforce explicit accordion collapsed heights matching the project's design token (e.g. `minTileHeight: 62.h`), zero out vertical tile padding (`tilePadding: EdgeInsets.symmetric(horizontal: 16.w)`), and wrap with `BoxConstraints(minHeight: ...)` so tiles never shrink below spec while still expanding cleanly for multi-line questions.
 - **Bad pattern:**
 
 ```dart
 // BUG: Dumps all language blocks and raw tags onto the screen as text
 HtmlWidget(
   page.content,
-  textStyle: TextStyle(fontFamily: 'IBMPlexSansArabic'),
+  textStyle: TextStyle(fontFamily: 'WrongFont'),
 )
 
-// BUG: Height fluctuates with default ListTile padding, not adhering to 62.h spec
+// BUG: Height fluctuates with default ListTile padding, not adhering to design token height
 ExpansionTile(
   tilePadding: EdgeInsets.symmetric(horizontal: 16.w, vertical: 6.h),
   title: CustomText(question),
 )
-## [UI-003] Never filter out unavailable product variants at DTO parsing or presentation layers; display with disabled styling and guard selection
-
-- **Scope:** Shared (`panda-m`)
-- **Categories:** UI and widgets, Model serialization, Product variants, Design tokens, Disabled state
-- **Lifecycle:** DTO deserialization, Widget build, User interaction
-- **Technical areas / data flow:** `ProductVariantModel.fromJson`, `VariantsWidget`, `_VariantOptionRow`, `VariantController`
-- **Applies when:** Flutter 3.x / Dart 3.x with product variant models having option availability flags (`is_available`)
-- **Symptom:** Unavailable options (e.g. sizes or meal volumes out of stock) vanish completely from the UI instead of rendering in a disabled, unselectable state with disabled typography tokens.
-- **Reproduction:** Parse an API response containing variant options with `"is_available": false` when `ProductVariantModel.fromJson` or UI widget build methods filter options via `.where((o) => o.isAvailable)`.
-- **Root cause:** Pre-filtering options at the DTO deserialization level (`.where((o) => o.isAvailable)` in `fromJson`) or at UI list rendering stripped unavailable items before the presentation layer could inspect or render them in an inactive state.
-- **Rule:** Retain all options during model deserialization and pass them to UI widgets. In the UI, render unavailable options with disabled text styling (`context.appColors.gray.c40`), set interaction handlers (`InkWell.onTap`, `Radio.onChanged`) to `null`, and constrain auto-default selection to available options only.
-- **Bad pattern:**
-
-```dart
-// DTO parsing stripping unavailable items prematurely
-factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
-  return ProductVariantModel(
-    name: json['name'] ?? '',
-    isColor: _toBool(json['is_color']),
-    options: (json['options'] as List?)
-        ?.map((e) => VariantOptionModel.fromJson(e))
-        .where((o) => o.isAvailable) // BUG: strips unavailable options from model
-        .toList() ?? [],
-  );
-}
-
-// UI hiding unavailable options
-final availableOptions = group.options.where((o) => o.isAvailable).toList();
 ```
 
 - **Good pattern:**
@@ -455,7 +457,6 @@ if (parsedHtml.isNotEmpty) {
     parsedHtml,
     renderMode: RenderMode.column,
     textStyle: DefaultTextStyle.of(context).style.copyWith(
-      fontFamily: 'Noto Sans Arabic',
       fontSize: 14.sp,
       height: 1.6,
       color: context.appColors.text.secondary,
@@ -463,7 +464,7 @@ if (parsedHtml.isNotEmpty) {
   );
 }
 
-// Strict 62.h collapsed height for FAQ accordion tiles
+// Enforce design-token minimum collapsed height (e.g. 62.h) for FAQ accordion tiles
 Container(
   constraints: BoxConstraints(minHeight: 62.h),
   child: ExpansionTile(
@@ -483,29 +484,35 @@ Container(
 )
 ```
 
-- **Why this solution is preferred:** Isolates localized content cleanly without showing confusing foreign text or technical tags, ensures standard HTML markup (`<p>`, `<b>`, `<li>`) renders properly with design system typography (`Noto Sans Arabic`), and guarantees exact height conformity to Figma design specifications.
-- **Exceptions / caveats:** When parsing language blocks, ensure the regex negative lookahead excludes all valid short HTML tags (`li`, `ul`, `ol`, `tr`, `td`, `th`, `hr`, `br`, `em`, `p`, `b`, `a`, `i`, `h1`-`h6`) so list items or table tags are never stripped.
+- **Why this solution is preferred:** Isolates localized content cleanly without showing confusing foreign text or technical tags, ensures standard HTML markup (`<p>`, `<b>`, `<li>`) renders properly with the active project's theme typography, and guarantees consistent height conformity to design specifications.
+- **Exceptions / caveats:** When parsing language blocks, ensure the regex negative lookahead excludes all valid short HTML tags (`li`, `ul`, `ol`, `tr`, `td`, `th`, `hr`, `br`, `em`, `p`, `b`, `a`, `i`, `h1`-`h6`) so list items or table tags are never stripped. Inherit the project's configured `DefaultTextStyle` / `ThemeData.textTheme` font family rather than hardcoding another project's font name.
 - **Regression scenario:**
   - **Given** a static page with multilingual CMS content (`<p>&lt;ar&gt;</p><p>نص عربي</p><p>&lt;/ar&gt;</p><p>&lt;cs-CZ&gt;</p>...`) and an FAQ list
   - **When** the page and FAQ accordion render
   - **Then** only the Arabic content displays without foreign text or raw tags, and the collapsed FAQ tile measures at least `62.h`
 - **Automated test:** `test/features/shared/static_pages/html_content_parser_test.dart` (`flutter test test/features/shared/static_pages/html_content_parser_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 8 parser/widget tests and all 26 static page tests passed cleanly.
-- **Related lessons:** `[UI-003]`, `[UI-004]`, `[UI-005]`, `[NET-001]`
+- **Related lessons:** `[UI-004]`, `[UI-010]`
 
 ---
 
 ## [UI-009] Canonical day chip mapping for structured schedule arrays and technical document title localization
 
-- **Category:** profile/settings, forms, API/data, localization
-- **Lifecycle:** initial-load, update-save
-- **Applicability:** Multi-day schedule selection chips (`Wrap`, `FilterChip`), form initialization from REST backend schedules, document attachment metadata translation.
+- **Scope:** Shared (`benaaamen-m`)
+- **Categories:** profile/settings, forms, API/data
+- **Lifecycle:** initial-load, update-save, localization
+- **Technical areas / data flow:** DTO/model schedule parsing, multi-day selection chips (`Wrap`, `FilterChip`), form initialization, document metadata localization
+- **Applies when:** Flutter 3.x / Dart 3.x forms initialized from structured 7-day REST `working_hours` arrays and displaying backend document metadata whose `title` may contain raw snake_case/English technical identifiers
 - **Symptom:**
-  1. Opening the edit profile screen displays 0 selected days (or dummy default fallback chips) even though the API returned a full 7-day `working_hours` array with active operating days (`"from": "09:00", "to": "17:00"`) and inactive days (`"from": null, "to": null`).
+  1. Opening the edit profile screen displays 0 selected days (or fake default fallback chips) even though the API returned a full 7-day `working_hours` array with active operating days (`"from": "09:00", "to": "17:00"`) and inactive days (`"from": null, "to": null`).
   2. Document attachments whose type or title is a technical English string (`"health_certificate"`) display raw text in UI cards, tiles, and preview sheets instead of the localized Arabic string ("الشهادة الصحية").
+- **Reproduction:**
+  1. Deserialize a 7-day `working_hours` array without filtering entries where `"from"` is `null`, store raw localized/English day labels (`"Sunday"`, `"الأحد"`), and compare them against canonical chip keys (`'sat'..'fri'`).
+  2. Display `doc.title` directly whenever `doc.title.isNotEmpty`, even when the backend populates `title` with a technical key such as `"health_certificate"`.
 - **Root cause:**
-  1. The backend returns 7 day objects where inactive days have `"from": null`. The model parser was not filtering out null days, and added raw backend strings (`"Sunday"`, `"الأحد"`) directly to `workingDays`. In the UI, day chips were keyed by canonical short strings (`'sat'`, `'sun'`, `'mon'`, `'tue'`, `'wed'`, `'thu'`, `'fri'`). Because `'Sunday'` != `'sun'`, chip selection checks failed. Additionally, the form controller fell back to dummy default initializers (`['sun', 'mon']`) violating Rule 12.
+  1. The backend returns 7 day objects where inactive days have `"from": null`. The model parser did not filter out null days and added raw backend strings (`"Sunday"`, `"الأحد"`) directly to `workingDays`. In the UI, day chips were keyed by canonical short strings (`'sat'`, `'sun'`, `'mon'`, `'tue'`, `'wed'`, `'thu'`, `'fri'`). Because `'Sunday' != 'sun'`, chip selection checks failed. Additionally, the form controller fell back to synthetic dummy defaults (`['sun', 'mon']`) instead of reflecting actual API data.
   2. Document tile and slot helpers prioritized non-empty raw `doc.title` over type-based localization. When the backend returned `title: "health_certificate"`, the technical identifier was displayed as-is rather than resolving to `'provider_profile.doc_health_certificate'.tr()`.
+- **Rule:** Filter structured `working_hours` entries to active days (`from != null && from.isNotEmpty && from != 'null'`), normalize all incoming day strings into canonical UI chip keys (`'sat'..'fri'`) with no synthetic default fallback, and intercept known technical document keys in title helpers so they always resolve through localization.
 - **Bad pattern:**
 
 ```dart
@@ -583,7 +590,7 @@ static String resolveDocumentTitle(ProviderDocumentEntity doc) {
 }
 ```
 
-- **Why this solution is preferred:** Normalizes heterogeneous backend day representations (Arabic text, English names, canonical keys) into canonical UI keys for reliable selection state, completely avoids dummy/synthetic fallback defaults (Rule 12), and ensures all technical document IDs consistently translate into user-facing localized labels.
+- **Why this solution is preferred:** Normalizes heterogeneous backend day representations (Arabic text, English names, canonical keys) into canonical UI keys for reliable selection state, avoids fabricating synthetic fallback defaults when the API returns empty data, and ensures all technical document IDs consistently translate into user-facing localized labels.
 - **Exceptions / caveats:** When submitting profile edits back to the backend, map canonical UI keys back to the backend's expected day format (e.g. `'sun'` -> `'Sunday'`).
 - **Regression scenario:**
   - **Given** a provider profile with `working_hours` array (Sunday, Monday, Saturday active; Tuesday-Friday null) and a `health_certificate` document
@@ -591,44 +598,61 @@ static String resolveDocumentTitle(ProviderDocumentEntity doc) {
   - **Then** Sunday, Monday, and Saturday chips are selected while Tuesday-Friday remain unselected, time inputs show `"09:00 AM"` / `"05:00 PM"`, and the document displays `"الشهادة الصحية"`
 - **Automated test:** `test/features/provider/profile_live_contract_test.dart`
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 with `flutter test test/features/provider/profile_live_contract_test.dart` and `tool/verify.ps1 -Fast`.
-- **Related lessons:** `[UI-003]`, `[NET-001]`, `[UI-008]`
-// DTO parses all options, preserving isAvailable
-options: (json['options'] as List?)
-    ?.map((e) => VariantOptionModel.fromJson(e))
-    .toList() ?? [],
+- **Related lessons:** `[UI-005]`, `[UI-006]`
 
-// UI renders all options, styling and disabling unavailable ones
-final isAvailable = option.isAvailable;
-final disabledColor = context.appColors.gray.c40;
+---
 
-InkWell(
-  onTap: isAvailable ? onTap : null,
-  child: Row(
-    children: [
-      Radio<String>(
-        value: option.id.toString(),
-        groupValue: groupValue,
-        onChanged: isAvailable ? (_) => onTap() : null,
-      ),
-      Expanded(
-        child: Text(
-          option.name,
-          style: baseStyle?.copyWith(
-            color: isAvailable ? null : disabledColor,
-          ),
-        ),
-      ),
-    ],
+## [UI-010] Never combine tight explicit vertical padding with fixed height on buttons displaying localized text with descenders
+
+- **Scope:** Shared (`benaaamen-m`)
+- **Categories:** responsive UI, shared components
+- **Lifecycle:** initial-load, localization
+- **Technical areas / data flow:** Button widgets (`Container`, `AppButton`, `CustomText`), Arabic/non-Latin font metrics (e.g. `Noto Sans Arabic`, `Cairo`, `IBM Plex Sans Arabic`), vertical alignment and clipping
+- **Applies when:** Flutter 3.x / Dart 3.x with fixed-height button containers (`height: 46.h` / `48.h`) displaying Arabic or other non-Latin typography with glyphs extending below the baseline (e.g. `تسجيل الخروج`)
+- **Symptom:** The bottom portion of Arabic letters with bottom descenders (such as `ج` in `الخروج` or `ر`) is visibly clipped off at the bottom border of the button.
+- **Reproduction:** Set a fixed button container height (`height: 46.h`), add explicit vertical padding (`padding: EdgeInsets.symmetric(vertical: 12.h, horizontal: 20.w)`), and render Arabic text with rigid line height (`height: 20 / 14`). The available inner height becomes `46 - 24 = 22.h`, clipping bottom glyph descenders.
+- **Root cause:** Combining a rigid container `height` with explicit `vertical` padding severely constrains the inner vertical layout space (`inner_height = height - (2 * vertical_padding)`). Because Arabic font metrics allocate additional descent space for letters like `ج`, `ح`, `خ`, `ع`, `غ`, `ر`, `ز`, the text overflows the inner bounds and clips at the container edge.
+- **Rule:** On fixed-height action buttons, omit explicit vertical padding (use horizontal padding only, e.g. `EdgeInsets.symmetric(horizontal: 20.w)`) and center the text with `alignment: Alignment.center` within an adequate height (`>= 48.h`), allowing the text widget to use the full container vertical span without descender clipping.
+- **Bad pattern:**
+
+```dart
+Container(
+  width: double.infinity,
+  height: 46.h,
+  // BUG: 12.h * 2 leaves only 22.h for 14.sp Arabic text with descenders, clipping the bottom.
+  padding: EdgeInsets.symmetric(vertical: 12.h, horizontal: 20.w),
+  alignment: Alignment.center,
+  child: CustomText(
+    'profile.logout'.tr(), // "تسجيل الخروج"
+    fontSize: 14.sp,
+    height: 20 / 14,
   ),
-);
+)
 ```
 
-- **Why this solution is preferred:** Users can see all offered choices while immediately recognizing out-of-stock options through disabled styling, and state controllers prevent invalid selection.
-- **Exceptions / caveats:** If a product category or business requirement strictly dictates hiding deprecated or deleted variants completely, ensure the backend suppresses them rather than client-side availability flags confusing stock availability with catalog visibility.
+- **Good pattern:**
+
+```dart
+Container(
+  width: double.infinity,
+  constraints: BoxConstraints(minHeight: 48.h),
+  // Omit vertical padding; let alignment: Alignment.center use the full vertical span.
+  padding: EdgeInsets.symmetric(horizontal: 20.w),
+  alignment: Alignment.center,
+  child: CustomText(
+    'profile.logout'.tr(),
+    fontSize: 14.sp,
+    fontWeight: FontWeight.w700,
+  ),
+)
+```
+
+- **Why this solution is preferred:** Centers text cleanly without clipping descenders or diacritics across varying localized strings, ScreenUtil scaling factors, and dynamic system text scaling.
+- **Exceptions / caveats:** When a button's height is determined dynamically by its content (no fixed `height:`), symmetric vertical padding is appropriate and necessary. Using `BoxConstraints(minHeight: 48.h)` instead of a rigid `height: 48.h` also keeps buttons accessible under large system font scaling (`MediaQuery.textScaler`).
 - **Regression scenario:**
-  - **Given** a dish or product with 1 available option ("كبير") and 2 unavailable options ("وسط", "صغير")
-  - **When** the variant section renders
-  - **Then** all 3 options must be present in the UI, unavailable options must have `onTap: null` and `onChanged: null` with disabled color styling, and default selection must only pick "كبير"
-- **Automated test:** `packages/services/resturant_home/test/restaurant_dish_variant_availability_test.dart` (`flutter test packages/services/resturant_home/test/restaurant_dish_variant_availability_test.dart`)
-- **Verification:** Verified on Flutter 3.32+ / Dart 3.8+ — `00:01 +4: All tests passed!`
-- **Related lessons:** None
+  - **Given** Client Profile and Provider Profile screens with dangerous action logout buttons
+  - **When** the page renders in Arabic
+  - **Then** the text "تسجيل الخروج" must render with full descenders visible and zero bottom border clipping
+- **Automated test:** `test/features/provider/profile/presentation/pages/profile_details_page_test.dart` (`flutter test test/features/provider/profile/presentation/pages/profile_details_page_test.dart`)
+- **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all profile tests passed cleanly.
+- **Related lessons:** `[UI-005]`, `[UI-008]`

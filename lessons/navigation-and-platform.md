@@ -37,4 +37,4 @@ Modular.to.navigate('/auth/login', arguments: false);
   - **Then** the screen displays the success alert and navigates cleanly to `/auth/login`, unmounting `OtpPage`
 - **Automated test:** `test/features/shared/auth/presentation/pages/register_otp_flow_test.dart` (`flutter test test/features/shared/auth/presentation/pages/register_otp_flow_test.dart`)
 - **Verification:** Verified on Flutter 3.35.1 / Dart 3.9.0 — all 57 auth/phone/validator tests passed and `dart analyze lib test` reported `No issues found!`.
-- **Related lessons:** `[STATE-002]`, `[STATE-003]`
+- **Related lessons:** `[STATE-002]`
